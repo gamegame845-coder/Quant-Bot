@@ -48,6 +48,7 @@ const elements = {
   compareSummary: $("#compareSummary"),
   compareList: $("#compareStrategyList"),
   compareBasis: $("#compareBasisText"),
+  compareCount: $("#compareCountText"),
   compareAll: $("#compareAllBtn"),
   compareDefault: $("#compareDefaultBtn"),
   strategyHelp: $("#strategyHelp"),
@@ -304,12 +305,18 @@ function selectDefaultCompareStrategies() {
 }
 
 function updateCompareSelectionNote() {
-  if (!elements.compareBasis) return;
   const checked = $$("#compareStrategyList input:checked").length;
   const total = $$("#compareStrategyList input").length;
   const fallback = app.bootstrap?.defaultCompareStrategies?.length || 0;
-  const selectedText = checked ? `${checked}/${total}개 선택됨` : `체크 없음: 추천 ${fallback}개로 비교`;
-  elements.compareBasis.textContent = `${selectedText} · ${selectedSymbolSummary()} 전체를 한 바구니처럼 같은 기간과 시작 돈으로 비교합니다.`;
+  const selected = selectedSymbols();
+  const methodText = checked ? `${checked}/${total}개 선택` : `추천 ${fallback}개 사용`;
+  if (elements.compareCount) {
+    elements.compareCount.textContent = methodText;
+  }
+  if (!elements.compareBasis) return;
+  const targetText = selected.length ? `종목 ${selected.length}개를` : "입력한 종목을";
+  elements.compareBasis.textContent = `${targetText} 같은 기간과 시작 돈으로 함께 굴려 비교합니다.`;
+  elements.compareBasis.title = `${methodText} · ${selectedSymbolSummary(Number.POSITIVE_INFINITY)} 전체를 한 바구니처럼 비교합니다.`;
 }
 
 function renderRiskDefaults() {
@@ -615,14 +622,18 @@ function selectedCompareStrategies() {
   return checked.length ? checked : app.bootstrap.defaultCompareStrategies;
 }
 
-function selectedSymbolSummary() {
-  const symbols = String(elements.symbols.value || "")
+function selectedSymbols() {
+  return String(elements.symbols.value || "")
     .split(/[,\n]/)
     .map((symbol) => symbol.trim())
     .filter(Boolean);
+}
+
+function selectedSymbolSummary(limit = 4) {
+  const symbols = selectedSymbols();
   if (!symbols.length) return "선택한 종목";
-  const shown = symbols.slice(0, 4).join(", ");
-  return symbols.length > 4 ? `${shown} 외 ${symbols.length - 4}개` : shown;
+  const shown = symbols.slice(0, limit).join(", ");
+  return symbols.length > limit ? `${shown} 외 ${symbols.length - limit}개` : shown;
 }
 
 function renderBacktest(result) {

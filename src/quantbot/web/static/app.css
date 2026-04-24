@@ -486,24 +486,51 @@ button:disabled {
   flex-direction: column;
   margin: 10px 0;
   border: 1px solid var(--line);
-  border-radius: 8px;
-  padding: 10px;
+  border-radius: 12px;
+  padding: 12px;
   background: #fbfcfe;
 }
 
 .compare-box-head {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(180px, auto);
-  gap: 10px;
-  align-items: center;
+  grid-template-columns: 1fr;
+  gap: 8px;
 }
 
-.compare-box-head small {
-  display: block;
-  margin-top: 3px;
-  color: var(--muted);
+.compare-title-row {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.compare-count-pill {
+  display: inline-flex;
+  min-height: 28px;
+  flex: 0 0 auto;
+  align-items: center;
+  border: 1px solid #cfe0f3;
+  border-radius: 999px;
+  padding: 4px 10px;
+  color: #28476d;
+  background: #eef6ff;
   font-size: 12px;
-  line-height: 1.35;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.compare-basis-card {
+  margin-top: 8px;
+  border: 1px solid #e4e9f1;
+  border-radius: 10px;
+  padding: 8px 10px;
+  color: #506176;
+  background: #ffffff;
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: break-word;
+  word-break: keep-all;
 }
 
 .compare-actions {
@@ -747,7 +774,6 @@ button:disabled {
 
 .starter-step small,
 .source-note,
-.compare-box-head small,
 .strategy-check small,
 .help-box,
 .overview-card small,
@@ -1041,7 +1067,7 @@ table {
 .table-wrap,
 #equityCanvas,
 #compareCanvas {
-  border-radius: 10px;
+  border-radius: 12px;
 }
 
 .panel {
@@ -1094,7 +1120,7 @@ select,
 .brand-mark,
 .asset-card img,
 .symbol-cell img {
-  border-radius: 8px;
+  border-radius: 10px;
 }
 
 .primary {
@@ -1114,7 +1140,7 @@ select,
 
 .tabs {
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: 12px;
   padding: 3px;
   background: #f5f7fb;
 }
@@ -1125,7 +1151,7 @@ select,
 }
 
 .tabs button.active {
-  border-radius: 8px;
+  border-radius: 10px;
   box-shadow: 0 6px 14px rgba(37, 99, 235, 0.13);
 }
 
