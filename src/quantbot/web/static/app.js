@@ -111,11 +111,7 @@ function wireEvents() {
   $("#marketPreset").addEventListener("click", (event) => {
     const button = event.target.closest("button[data-preset]");
     if (!button) return;
-    setActive("#marketPreset button", button);
-    app.preset = button.dataset.preset;
-    const symbols = app.bootstrap?.presets?.[app.preset] || [];
-    elements.symbols.value = symbols.join(", ");
-    updateCompareSelectionNote();
+    setPreset(button.dataset.preset, { updateSymbols: true });
   });
 
   $("#sourceSelect").addEventListener("click", (event) => {
@@ -126,10 +122,7 @@ function wireEvents() {
       setSource("synthetic", { silent: true });
       return;
     }
-    setActive("#sourceSelect button", button);
-    app.source = button.dataset.source;
-    $(".csv-field").classList.toggle("hidden", app.source !== "csv");
-    updateSourceHelp();
+    setSource(button.dataset.source);
   });
 
   $("#resultTabs").addEventListener("click", (event) => {
@@ -274,16 +267,41 @@ function setSource(source, options = {}) {
   const button = $(`#sourceSelect button[data-source="${safeSource}"]`);
   if (button) setActive("#sourceSelect button", button);
   $(".csv-field").classList.toggle("hidden", app.source !== "csv");
+  if (options.syncPreset !== false) {
+    syncPresetForSource(safeSource, { silent: options.silent });
+  }
   updateSourceHelp();
   if (safeSource !== source && !options.silent) {
     showToast("선택한 가격 자료 기능이 아직 설치되지 않아 연습용 자료로 바꿨습니다.", true);
   }
+  updateCompareSelectionNote();
 }
 
-function setPreset(preset) {
+function setPreset(preset, options = {}) {
   app.preset = preset;
   const button = $(`#marketPreset button[data-preset="${preset}"]`);
   if (button) setActive("#marketPreset button", button);
+  if (options.updateSymbols) {
+    const symbols = app.bootstrap?.presets?.[preset] || [];
+    elements.symbols.value = symbols.join(", ");
+    updateCompareSelectionNote();
+  }
+}
+
+function syncPresetForSource(source, options = {}) {
+  const preset = source === "yahoo" ? "equity" : source === "ccxt" ? "crypto" : "";
+  if (!preset) return;
+  const symbols = selectedSymbols();
+  const hasCrypto = symbols.some((symbol) => symbol.includes("/"));
+  const hasEquity = symbols.some((symbol) => !symbol.includes("/"));
+  const shouldReplace =
+    !symbols.length ||
+    (preset === "equity" && (hasCrypto || !hasEquity)) ||
+    (preset === "crypto" && (hasEquity || !hasCrypto));
+  setPreset(preset, { updateSymbols: shouldReplace });
+  if (shouldReplace && !options.silent) {
+    showToast(preset === "equity" ? "주식/ETF 종목으로 바꿨습니다" : "코인 거래쌍으로 바꿨습니다");
+  }
 }
 
 function checkCompareStrategies(names) {
@@ -408,8 +426,12 @@ async function runCompare() {
     });
     renderCompare(data);
     switchTab("compare");
-    const leader = data.leader?.label || data.leader?.strategy || "추천 후보";
-    showToast(`${leader} 방법이 가장 균형 잡힌 후보입니다`);
+    if ((data.rows || []).length) {
+      const leader = data.leader?.label || data.leader?.strategy || "추천 후보";
+      showToast(`${leader} 방법이 가장 균형 잡힌 후보입니다`);
+    } else {
+      showToast(data.notice || "비교 결과를 만들지 못했습니다. 종목과 가격 자료를 확인해주세요.", true);
+    }
     setStatus("방법 비교 완료");
   });
 }
@@ -425,7 +447,11 @@ async function runPaperPlan() {
     });
     renderPaperOrders(data.orders || [], data);
     switchTab("paper");
-    showToast(data.saved ? `연습 기록 저장: ${data.ledger}` : "모의 주문 계산 완료");
+    if ((data.orders || []).length) {
+      showToast(data.saved ? `연습 기록 저장: ${data.ledger}` : "모의 주문 계산 완료");
+    } else {
+      showToast(data.message || "지금 조건에서는 새 모의 주문이 없습니다");
+    }
     setStatus("모의 주문 대기 중");
   });
 }
@@ -499,19 +525,23 @@ function buildAutoPayload() {
 function renderAutoStatus(data) {
   renderAutoStatusCard(data);
   renderAutoAssets(data);
-  renderAutoCandidates(data.candidates || []);
+  renderAutoCandidates(data.candidates || [], data);
   renderAutoTrades(data.trades || []);
 }
 
 function renderAutoStatusCard(data) {
   const state = data.emergencyStop ? "긴급 정지" : data.running ? "자동 연습 중" : "대기 중";
   const lastRun = data.lastRunAt ? ` · 최근 확인 ${formatTime(data.lastRunAt)}` : "";
+  const symbols = data.config?.symbols?.length ? data.config.symbols.join(", ") : "입력한 종목";
+  const lastNote = data.lastNote ? `<small>${escapeHtml(data.lastNote)}</small>` : "";
   elements.autoStatus.classList.toggle("danger-state", Boolean(data.emergencyStop));
   elements.autoStatus.classList.toggle("stopped", !data.running && !data.emergencyStop);
   elements.autoStatus.innerHTML = `
     <span>자동 연습 상태</span>
     <strong>${state}</strong>
     <small>현재 돈 ${formatMoney(data.equity)} · 남은 현금 ${formatMoney(data.cash)} · ${data.cycleCount || 0}회 확인${lastRun}</small>
+    <small>살펴보는 종목 ${escapeHtml(symbols)}</small>
+    ${lastNote}
   `;
   if (data.config) {
     elements.autoInterval.value = data.config.intervalSeconds || elements.autoInterval.value;
@@ -541,10 +571,10 @@ function renderAutoAssets(data) {
   }
 }
 
-function renderAutoCandidates(candidates) {
+function renderAutoCandidates(candidates, data = {}) {
   elements.autoCandidates.innerHTML = "";
   if (!candidates.length) {
-    elements.autoCandidates.innerHTML = `<tr><td colspan="8">자동 연습 분석 대기 중</td></tr>`;
+    elements.autoCandidates.innerHTML = `<tr><td colspan="8">${escapeHtml(data.lastNote || "자동 연습 분석 대기 중")}</td></tr>`;
     return;
   }
   candidates.forEach((item, index) => {
@@ -752,9 +782,9 @@ function renderResultGuide(result) {
 function renderCompare(data) {
   app.compareRows = data.rows || [];
   renderCompareSummary(data.summary || {});
-  renderCompareTable(app.compareRows);
+  renderCompareTable(app.compareRows, data.errors || []);
   drawCompare(app.compareRows);
-  if (data.errors?.length) {
+  if (app.compareRows.length && data.errors?.length) {
     showToast(`${data.errors.length}개 방법은 조건이 맞지 않아 건너뛰었습니다`, true);
   }
   const leader = data.leader;
@@ -763,6 +793,14 @@ function renderCompare(data) {
       <div class="guide-card good">
         <strong>${escapeHtml(leader.label || leader.strategy)} 방법이 균형 후보입니다</strong>
         <span>${app.compareRows.length}개 방법을 ${escapeHtml(selectedSymbolSummary())} 종목 묶음에 같은 시작 돈, 기간, 거래 비용으로 돌린 결과입니다. 종목별 단독 결과가 아니라 전체 종목을 함께 운용했을 때의 비교입니다.</span>
+      </div>
+    `;
+  } else if (data.notice || data.errors?.length) {
+    const message = data.notice || data.errors[0]?.message || "종목과 가격 자료를 확인해주세요.";
+    elements.resultGuide.innerHTML = `
+      <div class="guide-card warn">
+        <strong>비교 결과를 만들지 못했습니다</strong>
+        <span>${escapeHtml(message)}</span>
       </div>
     `;
   }
@@ -790,10 +828,13 @@ function renderCompareSummary(summary) {
     .join("");
 }
 
-function renderCompareTable(rows) {
+function renderCompareTable(rows, errors = []) {
   elements.compareBody.innerHTML = "";
   if (!rows.length) {
-    elements.compareBody.innerHTML = `<tr><td colspan="8">비교 결과 없음</td></tr>`;
+    const message = errors.length
+      ? errors.slice(0, 3).map((item) => item.message || item.strategy).join(" / ")
+      : "비교 결과 없음";
+    elements.compareBody.innerHTML = `<tr><td colspan="8">${escapeHtml(message)}</td></tr>`;
     return;
   }
   rows.forEach((row, index) => {
@@ -836,7 +877,7 @@ function renderTrades(trades) {
 function renderPaperOrders(orders, data) {
   elements.paper.innerHTML = "";
   if (!orders.length) {
-    elements.paper.innerHTML = `<tr><td colspan="5">모의 주문 없음</td></tr>`;
+    elements.paper.innerHTML = `<tr><td colspan="5">${escapeHtml(data?.message || "모의 주문 없음")}</td></tr>`;
     return;
   }
   for (const order of orders) {

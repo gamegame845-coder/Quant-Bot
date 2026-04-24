@@ -16,13 +16,13 @@ class TradingRunner:
     cash: float
     positions: dict[str, Position]
 
-    def compute_targets(self, symbols: list[str]) -> dict[str, float]:
-        bars = self.data_source.fetch(symbols)
+    def compute_targets(self, symbols: list[str], bars: list | None = None) -> dict[str, float]:
+        bars = bars if bars is not None else self.data_source.fetch(symbols)
         history: dict[str, list] = {}
         for bar in bars:
             history.setdefault(bar.symbol, []).append(bar)
         if not bars:
-            return {}
+            raise ValueError("가격 자료가 비어 있습니다. 종목과 자료 종류를 확인해주세요.")
         latest = max(bar.timestamp for bar in bars)
         prices = {symbol: values[-1].close for symbol, values in history.items()}
         equity = self.cash + sum(
@@ -56,8 +56,10 @@ class TradingRunner:
         return self.risk_manager.filter_targets(targets, self.positions, snapshot)
 
     def target_orders(self, symbols: list[str]) -> list[tuple[str, OrderSide, float, float]]:
-        targets = self.compute_targets(symbols)
         bars = self.data_source.fetch(symbols)
+        if not bars:
+            raise ValueError("가격 자료가 비어 있습니다. 종목과 자료 종류를 확인해주세요.")
+        targets = self.compute_targets(symbols, bars)
         latest_prices = {}
         for bar in bars:
             latest_prices[bar.symbol] = bar.close

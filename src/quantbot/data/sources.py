@@ -93,6 +93,8 @@ class YahooFinanceSource:
     start: str | None = None
     end: str | None = None
     interval: str = "1d"
+    cache_dir: str | Path | None = None
+    timeout: int = 10
 
     def fetch(self, symbols: list[str]) -> list[Bar]:
         try:
@@ -102,25 +104,66 @@ class YahooFinanceSource:
                 "주식 자료 기능이 아직 설치되지 않았습니다. 지금은 연습용 가격 자료를 사용하거나, 터미널에서 pip install -e .[market] 설치 후 다시 실행해주세요."
             ) from exc
 
+        cache_dir = Path(self.cache_dir or Path.cwd() / ".cache" / "yfinance")
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        if hasattr(yf, "set_tz_cache_location"):
+            yf.set_tz_cache_location(str(cache_dir))
+
         bars: list[Bar] = []
         for symbol in symbols:
-            frame = yf.download(symbol, start=self.start, end=self.end, interval=self.interval, progress=False)
+            download_args = {
+                "start": self.start,
+                "end": self.end,
+                "interval": self.interval,
+                "progress": False,
+                "threads": False,
+                "auto_adjust": False,
+                "timeout": self.timeout,
+            }
+            try:
+                frame = yf.download(symbol, multi_level_index=False, **download_args)
+            except TypeError:
+                download_args.pop("timeout", None)
+                frame = yf.download(symbol, **download_args)
             if frame.empty:
                 continue
             for index, row in frame.iterrows():
                 timestamp = index.to_pydatetime()
+                open_price = _row_float(row, "Open")
+                high = _row_float(row, "High")
+                low = _row_float(row, "Low")
+                close = _row_float(row, "Close")
+                if open_price is None or high is None or low is None or close is None:
+                    continue
                 bars.append(
                     Bar(
                         timestamp=timestamp,
                         symbol=symbol,
-                        open=float(row["Open"]),
-                        high=float(row["High"]),
-                        low=float(row["Low"]),
-                        close=float(row["Close"]),
-                        volume=float(row.get("Volume", 0.0)),
+                        open=open_price,
+                        high=high,
+                        low=low,
+                        close=close,
+                        volume=_row_float(row, "Volume") or 0.0,
                     )
                 )
         return sorted(bars, key=lambda bar: (bar.timestamp, bar.symbol))
+
+
+def _row_float(row, key: str) -> float | None:
+    value = row.get(key)
+    if value is None:
+        return None
+    if hasattr(value, "iloc"):
+        if len(value) == 0:
+            return None
+        value = value.iloc[0]
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    if math.isnan(number):
+        return None
+    return number
 
 
 @dataclass

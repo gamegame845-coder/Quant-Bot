@@ -6,7 +6,7 @@ import json
 import mimetypes
 import threading
 from dataclasses import asdict
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -311,13 +311,18 @@ def run_dashboard_compare(payload: dict, project_root: Path) -> dict:
     if not strategy_names:
         raise ValueError("비교할 매매 방법을 하나 이상 골라주세요")
 
+    try:
+        bars = fetch_market_bars(base_config)
+    except Exception as exc:
+        return empty_compare_response(str(exc))
+
     rows = []
     curves = {}
     errors = []
     for strategy_name in strategy_names:
         config = clone_config_for_strategy(base_config, strategy_name)
         try:
-            result = execute_backtest(config)
+            result = execute_backtest_with_bars(config, bars)
         except Exception as exc:
             errors.append({"strategy": strategy_name, "message": str(exc)})
             continue
@@ -372,17 +377,32 @@ def run_dashboard_paper_plan(payload: dict, project_root: Path) -> dict:
             trade = broker.place_market_order(symbol, side, quantity, reason=f"{strategy.name}_dashboard")
             row["fee"] = trade.fee
         rows.append(row)
+    message = ""
+    if not rows:
+        message = "지금 조건에서는 새로 낼 모의 주문이 없습니다. 가격 자료가 부족하거나, 선택한 매매 방법이 아직 살/팔 신호를 내지 않았습니다."
     return {
         "orders": rows,
         "saved": save_ledger,
         "ledger": str(ledger_path.relative_to(project_root)).replace("\\", "/") if save_ledger else "",
         "riskReason": risk_manager.state.reason,
+        "message": message,
     }
 
 
 def execute_backtest(config: BacktestConfig) -> BacktestResult:
+    bars = fetch_market_bars(config)
+    return execute_backtest_with_bars(config, bars)
+
+
+def fetch_market_bars(config: BacktestConfig) -> list:
     data_source = build_data_source(config)
     bars = data_source.fetch(config.symbols)
+    if not bars:
+        raise ValueError(no_market_data_message(config))
+    return bars
+
+
+def execute_backtest_with_bars(config: BacktestConfig, bars: list) -> BacktestResult:
     strategy = build_strategy(config)
     backtester = Backtester(
         initial_capital=config.initial_capital,
@@ -474,10 +494,33 @@ def build_data_source(config: BacktestConfig):
             raise ValueError("내 파일을 쓰려면 가격 파일 위치가 필요합니다")
         return CsvDataSource(config.csv_path)
     if config.source == "yahoo":
-        return YahooFinanceSource()
+        start = (datetime.now(tz=UTC) - timedelta(days=max(config.rows * 2, 365))).date().isoformat()
+        return YahooFinanceSource(start=start)
     if config.source == "ccxt":
         return CcxtOhlcvSource(limit=config.rows)
     raise ValueError(f"알 수 없는 가격 자료입니다: {config.source}")
+
+
+def no_market_data_message(config: BacktestConfig) -> str:
+    symbols = ", ".join(config.symbols)
+    if config.source == "yahoo":
+        return f"주식 자료를 가져오지 못했습니다. 종목 입력이 SPY, QQQ 같은 주식/ETF 티커인지 확인해주세요. 현재 입력: {symbols}"
+    if config.source == "ccxt":
+        return f"코인 자료를 가져오지 못했습니다. 종목 입력이 BTC/USDT 같은 거래쌍인지 확인해주세요. 현재 입력: {symbols}"
+    if config.source == "csv":
+        return "내 가격 파일에서 입력한 종목의 가격을 찾지 못했습니다. 파일 경로와 symbol 열을 확인해주세요."
+    return "가격 자료가 비어 있습니다. 종목이나 기간을 바꿔 다시 실행해주세요."
+
+
+def empty_compare_response(message: str) -> dict:
+    return {
+        "rows": [],
+        "curves": {},
+        "leader": None,
+        "errors": [{"strategy": "price_data", "message": message}],
+        "summary": build_compare_summary([]),
+        "notice": message,
+    }
 
 
 def serialize_result(result: BacktestResult) -> dict:

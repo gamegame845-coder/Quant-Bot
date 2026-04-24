@@ -1,5 +1,6 @@
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from quantbot.web.server import (
     build_bootstrap_payload,
@@ -60,6 +61,25 @@ class WebDashboardTests(unittest.TestCase):
         self.assertIn("leader", response)
         self.assertGreaterEqual(response["rows"][0]["balanceScore"], response["rows"][-1]["balanceScore"])
         self.assertIn("balanced", response["summary"])
+
+    def test_dashboard_compare_explains_empty_market_data(self):
+        class EmptySource:
+            def fetch(self, symbols):
+                return []
+
+        payload = {
+            "source": "synthetic",
+            "symbols": "SPY, QQQ",
+            "strategy": "sma_crossover",
+            "compareStrategies": ["sma_crossover", "inverse_volatility"],
+            "initialCapital": 1000,
+            "rows": 100,
+        }
+        with patch("quantbot.web.server.build_data_source", return_value=EmptySource()):
+            response = run_dashboard_compare(payload, Path.cwd())
+        self.assertEqual(response["rows"], [])
+        self.assertGreaterEqual(len(response["errors"]), 1)
+        self.assertIn("notice", response)
 
 
 if __name__ == "__main__":

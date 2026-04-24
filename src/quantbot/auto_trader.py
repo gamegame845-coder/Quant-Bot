@@ -4,7 +4,7 @@ import json
 import threading
 import time
 from dataclasses import asdict, dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from quantbot.config import BacktestConfig
@@ -97,9 +97,19 @@ class PaperAutoTrader:
         with self.lock:
             if self.running:
                 raise RuntimeError("자동 연습 중에는 설정을 바꿀 수 없습니다. 먼저 정지하세요.")
+            universe_changed = self.config.source != config.source or set(self.config.symbols) != set(config.symbols)
             self.config = config
             self.risk_manager = RiskManager(self.config.risk)
-            if not self.positions and not self.trades:
+            if universe_changed:
+                self.cash = config.initial_capital
+                self.positions = {}
+                self.trades = []
+                self.candidates = []
+                self.cycles = []
+                self.last_prices = {}
+                self.cycle_count = 0
+                self.last_run_at = None
+            elif not self.positions and not self.trades:
                 self.cash = config.initial_capital
             self.save()
 
@@ -111,6 +121,10 @@ class PaperAutoTrader:
             self.stop_event.clear()
             if not self.running:
                 self.running = True
+                try:
+                    self.run_once()
+                except Exception as exc:
+                    self._record_cycle(f"문제 발생: {exc}", [])
                 self.thread = threading.Thread(target=self._loop, name="quantbot-paper-auto", daemon=True)
                 self.thread.start()
             return self.status()
@@ -150,6 +164,13 @@ class PaperAutoTrader:
                 self.save()
                 return self.status()
             bars = self._fetch_bars()
+            if not bars:
+                self.candidates = []
+                self._record_cycle("가격 자료를 가져오지 못했습니다. 종목과 자료 종류를 확인해주세요.", [])
+                self.cycle_count += 1
+                self.last_run_at = datetime.now(tz=UTC).isoformat()
+                self.save()
+                return self.status()
             grouped = group_bars(bars)
             latest_prices = {symbol: values[-1].close for symbol, values in grouped.items() if values}
             self.last_prices.update(latest_prices)
@@ -174,6 +195,7 @@ class PaperAutoTrader:
                 "equity": equity,
                 "cycleCount": self.cycle_count,
                 "lastRunAt": self.last_run_at,
+                "lastNote": self.cycles[-1]["note"] if self.cycles else "",
                 "config": serialize_auto_config(self.config),
                 "positions": [
                     {
@@ -249,15 +271,13 @@ class PaperAutoTrader:
         self.state_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
     def _loop(self) -> None:
-        while not self.stop_event.is_set():
+        while not self.stop_event.wait(self.config.interval_seconds):
             try:
                 self.run_once()
             except Exception as exc:
                 with self.lock:
-                    self._record_cycle(f"오류: {exc}", [])
+                    self._record_cycle(f"문제 발생: {exc}", [])
                     self.save()
-            if self.stop_event.wait(self.config.interval_seconds):
-                break
         with self.lock:
             self.running = False
             self.save()
@@ -271,7 +291,8 @@ class PaperAutoTrader:
                 raise ValueError("CSV 경로가 필요합니다.")
             return CsvDataSource(self.config.csv_path).fetch(self.config.symbols)
         if self.config.source == "yahoo":
-            return YahooFinanceSource().fetch(self.config.symbols)
+            start = (datetime.now(tz=UTC) - timedelta(days=max(self.config.rows * 2, 365))).date().isoformat()
+            return YahooFinanceSource(start=start).fetch(self.config.symbols)
         if self.config.source == "ccxt":
             return CcxtOhlcvSource(limit=self.config.rows).fetch(self.config.symbols)
         raise ValueError(f"알 수 없는 데이터 소스: {self.config.source}")
