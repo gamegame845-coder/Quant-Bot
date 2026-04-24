@@ -50,6 +50,7 @@ const elements = {
   autoAssetCards: $("#autoAssetCards"),
   autoCandidates: $("#autoCandidatesBody"),
   autoTrades: $("#autoTradesBody"),
+  opsStrip: $("#opsStrip"),
   saveLedger: $("#saveLedgerInput"),
   config: $("#configSelect"),
   strategy: $("#strategySelect"),
@@ -165,6 +166,7 @@ async function loadBootstrap() {
   renderCompareChoices();
   renderSourceAvailability();
   renderRiskDefaults();
+  renderOperations();
   renderConfigs();
   renderReports(data.reports || []);
   toggleBeginnerMode();
@@ -209,6 +211,17 @@ function renderCompareChoices() {
     elements.compareList.append(label);
   }
   updateCompareSelectionNote();
+}
+
+function renderOperations() {
+  if (!elements.opsStrip) return;
+  const rows = app.bootstrap?.operations || [];
+  elements.opsStrip.innerHTML = rows
+    .map(
+      (item) =>
+        `<div class="ops-chip ${escapeHtml(item.status)}"><strong>${escapeHtml(item.name)}</strong><span>${escapeHtml(item.plain)}</span></div>`
+    )
+    .join("");
 }
 
 function renderSourceAvailability() {
@@ -572,6 +585,9 @@ function renderAutoStatusCard(data) {
   const lastRun = data.lastRunAt ? ` · 최근 확인 ${formatTime(data.lastRunAt)}` : "";
   const symbols = data.config?.symbols?.length ? data.config.symbols.join(", ") : "입력한 종목";
   const lastNote = data.lastNote ? `<small>${escapeHtml(data.lastNote)}</small>` : "";
+  const healthText = data.health?.ok
+    ? "시스템 점검 정상"
+    : `점검 필요: ${escapeHtml((data.health?.checks || []).find((check) => !check.ok)?.message || "확인 필요")}`;
   elements.autoStatus.classList.toggle("danger-state", Boolean(data.emergencyStop));
   elements.autoStatus.classList.toggle("stopped", !data.running && !data.emergencyStop);
   elements.autoStatus.innerHTML = `
@@ -579,6 +595,7 @@ function renderAutoStatusCard(data) {
     <strong>${state}</strong>
     <small>현재 돈 ${formatMoney(data.equity)} · 남은 현금 ${formatMoney(data.cash)} · ${data.cycleCount || 0}회 확인${lastRun}</small>
     <small>살펴보는 종목 ${escapeHtml(symbols)}</small>
+    <small>${healthText}</small>
     ${lastNote}
   `;
   if (data.config) {
@@ -1177,6 +1194,8 @@ function friendlyParam(name) {
     gross_weight: "전체 돈 중 투자할 비율",
     levels: "나눠 사고팔 가격 구간 수",
     max_weight: "한 종목에 넣을 최대 비율",
+    max_position_weight: "한 종목에 넣을 최대 비율",
+    trend_window: "큰 추세를 확인할 기간",
     k: "움직임에 반응할 정도",
     entry_window: "새 고점을 확인할 기간",
     exit_window: "흐름 약해짐을 확인할 기간",

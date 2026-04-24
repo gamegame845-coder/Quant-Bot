@@ -1,0 +1,186 @@
+from __future__ import annotations
+
+import itertools
+from dataclasses import dataclass
+from statistics import mean, pstdev
+
+from quantbot.backtester import BacktestResult, Backtester
+from quantbot.indicators import realized_volatility, returns, sma
+from quantbot.models import Bar
+from quantbot.strategies import create_strategy
+
+
+@dataclass(frozen=True)
+class FactorScore:
+    symbol: str
+    score: float
+    momentum: float
+    trend: float
+    low_volatility: float
+    liquidity: float
+
+
+@dataclass(frozen=True)
+class OptimizationResult:
+    params: dict
+    score: float
+    total_return: float
+    max_drawdown: float
+    sharpe: float
+
+
+@dataclass(frozen=True)
+class WalkForwardFold:
+    train_start: int
+    train_end: int
+    test_start: int
+    test_end: int
+    params: dict
+    train_score: float
+    test_return: float
+    test_drawdown: float
+
+
+def factor_scores(
+    bars: list[Bar],
+    *,
+    lookback: int = 90,
+    trend_window: int = 120,
+    vol_window: int = 20,
+) -> list[FactorScore]:
+    by_symbol: dict[str, list[Bar]] = {}
+    for bar in bars:
+        by_symbol.setdefault(bar.symbol, []).append(bar)
+
+    raw = []
+    for symbol, values in by_symbol.items():
+        values = sorted(values, key=lambda item: item.timestamp)
+        closes = [bar.close for bar in values]
+        if len(closes) < max(lookback + 1, trend_window, vol_window + 1):
+            continue
+        momentum = closes[-1] / closes[-lookback] - 1.0
+        trend_base = sma(closes, trend_window) or closes[-1]
+        trend = closes[-1] / trend_base - 1.0 if trend_base else 0.0
+        vol = realized_volatility(closes, vol_window) or 0.0
+        low_volatility = 1.0 / max(vol, 0.01)
+        liquidity = mean([bar.close * bar.volume for bar in values[-vol_window:]])
+        raw.append((symbol, momentum, trend, low_volatility, liquidity))
+    if not raw:
+        return []
+
+    momentum_rank = _rank_map([(symbol, value) for symbol, value, _, _, _ in raw])
+    trend_rank = _rank_map([(symbol, value) for symbol, _, value, _, _ in raw])
+    vol_rank = _rank_map([(symbol, value) for symbol, _, _, value, _ in raw])
+    liquidity_rank = _rank_map([(symbol, value) for symbol, _, _, _, value in raw])
+
+    scores = []
+    for symbol, momentum, trend, low_volatility, liquidity in raw:
+        score = (
+            0.40 * momentum_rank[symbol]
+            + 0.25 * trend_rank[symbol]
+            + 0.25 * vol_rank[symbol]
+            + 0.10 * liquidity_rank[symbol]
+        )
+        scores.append(
+            FactorScore(
+                symbol=symbol,
+                score=score,
+                momentum=momentum,
+                trend=trend,
+                low_volatility=low_volatility,
+                liquidity=liquidity,
+            )
+        )
+    return sorted(scores, key=lambda item: item.score, reverse=True)
+
+
+def parameter_grid(grid: dict[str, list]) -> list[dict]:
+    if not grid:
+        return [{}]
+    keys = list(grid)
+    return [dict(zip(keys, values, strict=True)) for values in itertools.product(*(grid[key] for key in keys))]
+
+
+def optimize_parameters(
+    bars: list[Bar],
+    strategy_name: str,
+    grid: dict[str, list],
+    *,
+    initial_capital: float = 1_000.0,
+    fee_bps: float = 10.0,
+    slippage_bps: float = 5.0,
+) -> OptimizationResult:
+    results = []
+    for params in parameter_grid(grid):
+        result = Backtester(
+            initial_capital=initial_capital,
+            fee_bps=fee_bps,
+            slippage_bps=slippage_bps,
+        ).run(bars, create_strategy(strategy_name, **params))
+        metrics = result.metrics
+        score = research_score(metrics)
+        results.append(
+            OptimizationResult(
+                params=params,
+                score=score,
+                total_return=metrics.get("total_return", 0.0),
+                max_drawdown=metrics.get("max_drawdown", 0.0),
+                sharpe=metrics.get("sharpe", 0.0),
+            )
+        )
+    if not results:
+        raise ValueError("grid produced no parameter sets")
+    return max(results, key=lambda item: item.score)
+
+
+def walk_forward(
+    bars: list[Bar],
+    strategy_name: str,
+    grid: dict[str, list],
+    *,
+    train_size: int = 180,
+    test_size: int = 60,
+    initial_capital: float = 1_000.0,
+) -> list[WalkForwardFold]:
+    timestamps = sorted({bar.timestamp for bar in bars})
+    folds = []
+    start = 0
+    while start + train_size + test_size <= len(timestamps):
+        train_times = set(timestamps[start : start + train_size])
+        test_times = set(timestamps[start + train_size : start + train_size + test_size])
+        train_bars = [bar for bar in bars if bar.timestamp in train_times]
+        test_bars = [bar for bar in bars if bar.timestamp in test_times]
+        best = optimize_parameters(train_bars, strategy_name, grid, initial_capital=initial_capital)
+        test_result = Backtester(initial_capital=initial_capital).run(
+            test_bars,
+            create_strategy(strategy_name, **best.params),
+        )
+        folds.append(
+            WalkForwardFold(
+                train_start=start,
+                train_end=start + train_size - 1,
+                test_start=start + train_size,
+                test_end=start + train_size + test_size - 1,
+                params=best.params,
+                train_score=best.score,
+                test_return=test_result.metrics.get("total_return", 0.0),
+                test_drawdown=test_result.metrics.get("max_drawdown", 0.0),
+            )
+        )
+        start += test_size
+    return folds
+
+
+def research_score(metrics: dict[str, float]) -> float:
+    total = metrics.get("total_return", 0.0)
+    drawdown = metrics.get("max_drawdown", 0.0)
+    sharpe = metrics.get("sharpe", 0.0)
+    return total + 0.10 * sharpe - 1.5 * drawdown
+
+
+def _rank_map(values: list[tuple[str, float]]) -> dict[str, float]:
+    ordered = sorted(values, key=lambda item: item[1])
+    if len(ordered) == 1:
+        return {ordered[0][0]: 1.0}
+    scale = len(ordered) - 1
+    return {symbol: index / scale for index, (symbol, _) in enumerate(ordered)}

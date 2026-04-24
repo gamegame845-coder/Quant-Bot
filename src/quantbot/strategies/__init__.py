@@ -5,6 +5,7 @@ from quantbot.strategies.allocation import (
     EqualWeightRebalanceStrategy,
     InverseVolatilityStrategy,
 )
+from quantbot.strategies.factor import FactorBlendStrategy
 from quantbot.strategies.mean_reversion import (
     BollingerMeanReversionStrategy,
     GridTradingStrategy,
@@ -12,6 +13,7 @@ from quantbot.strategies.mean_reversion import (
     RsiMeanReversionStrategy,
     ZScoreMeanReversionStrategy,
 )
+from quantbot.strategies.ml import MlForecastStrategy
 from quantbot.strategies.trend import (
     BuyAndHoldStrategy,
     DonchianBreakoutStrategy,
@@ -34,6 +36,8 @@ STRATEGIES = {
     TrendFollowingStrategy.name: TrendFollowingStrategy,
     MomentumRotationStrategy.name: MomentumRotationStrategy,
     VolatilityScaledMomentumStrategy.name: VolatilityScaledMomentumStrategy,
+    FactorBlendStrategy.name: FactorBlendStrategy,
+    MlForecastStrategy.name: MlForecastStrategy,
     RsiMeanReversionStrategy.name: RsiMeanReversionStrategy,
     BollingerMeanReversionStrategy.name: BollingerMeanReversionStrategy,
     ZScoreMeanReversionStrategy.name: ZScoreMeanReversionStrategy,
@@ -65,6 +69,8 @@ __all__ = [
     "TrendFollowingStrategy",
     "MomentumRotationStrategy",
     "VolatilityScaledMomentumStrategy",
+    "FactorBlendStrategy",
+    "MlForecastStrategy",
     "RsiMeanReversionStrategy",
     "BollingerMeanReversionStrategy",
     "ZScoreMeanReversionStrategy",

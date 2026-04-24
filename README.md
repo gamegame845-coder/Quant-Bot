@@ -14,6 +14,12 @@
 - 코인용 CCXT 데이터/브로커 어댑터
 - 주식/ETF용 Yahoo Finance 데이터 어댑터
 - Interactive Brokers 실거래 스캐폴드
+- 전체 시장 유니버스 동기화 뼈대
+- 가격 검증, 기업 이벤트/액면분할 보정, 배당 이벤트 처리
+- 팩터 모델, 기본 ML 예측 전략, 파라미터 탐색, 워크포워드 테스트
+- 평균-분산, 리스크 패리티, CVaR 포트폴리오 최적화
+- TWAP/VWAP, 거래량 제한, 호가창 기반 지정가 후보, 주문 상태 관리
+- SQLite 저장, 텔레그램/디스코드/이메일 알림, 환율/세금/계좌 원장
 - CLI, TOML 설정, JSON/CSV/HTML 리포트
 - `unittest` 기반 테스트
 
@@ -30,6 +36,8 @@
 - `trend_following`: 큰 상승 흐름만 타기
 - `momentum_rotation`: 요즘 강한 종목 고르기
 - `vol_scaled_momentum`: 강한 종목, 위험하면 줄이기
+- `factor_blend`: 여러 점수로 좋은 종목 고르기
+- `ml_forecast`: 가격 특징으로 다음 흐름 예측하기
 
 되돌림을 노리는 방법:
 
@@ -136,13 +144,22 @@ python -m quantbot backtest --source csv --csv-path data/prices.csv --symbols BT
 
 이 프로젝트의 CCXT 브로커도 `dry_run=True`가 기본입니다.
 
-## 다음 개선 후보
+## 실전 연동 환경변수
 
-- 거래별 실현손익과 승률 계산
-- 포트폴리오 최적화 모듈
-- Walk-forward validation
-- 파라미터 그리드 탐색
-- 웹 대시보드
-- 알림: Telegram/Discord/Email
-- 데이터베이스: SQLite/Postgres
-- 스케줄러: cron/APScheduler
+필요한 기능만 골라 환경변수를 넣으면 됩니다. 값이 없으면 안전한 모의/로컬 모드로 동작합니다.
+
+- `QUANTBOT_UNIVERSE_SYMBOLS`: 쉼표로 구분한 직접 종목 목록
+- `QUANTBOT_UNIVERSE_CSV`: `symbol,asset_class,route` 열을 가진 종목 CSV
+- `FMP_API_KEY`: Financial Modeling Prep 주식 유니버스 수집
+- `CCXT_API_KEY`, `CCXT_API_SECRET`: 거래소 계정 연결
+- `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`: 텔레그램 알림
+- `DISCORD_WEBHOOK_URL`: 디스코드 알림
+- `ALERT_WEBHOOK_URL`: 일반 웹훅 알림
+- `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `ALERT_EMAIL_TO`: 이메일 알림
+- `TRADING_LIVE_ENABLED=true`: 실거래 잠금 해제용 최종 안전장치
+
+## 아직 조심해야 할 부분
+
+- 실거래 주문은 API 키만 넣는다고 바로 켜지지 않습니다. `TRADING_LIVE_ENABLED=true`와 리스크 설정의 live 허용이 함께 필요합니다.
+- 전체 시장 자동 수집은 제공자별 이용 약관, 호출 제한, 심볼 표기 차이를 확인해야 합니다.
+- 세금/규정은 국가와 계좌 유형마다 달라서 실제 신고 전에는 별도 확인이 필요합니다.

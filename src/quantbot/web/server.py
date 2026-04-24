@@ -15,8 +15,9 @@ from urllib.parse import parse_qs, urlparse
 from quantbot.auto_trader import AutoTradeConfig, PaperAutoTrader, asset_image_path
 from quantbot.backtester import Backtester, BacktestResult
 from quantbot.config import BacktestConfig, load_backtest_config
-from quantbot.data import CcxtOhlcvSource, CsvDataSource, SyntheticDataSource, YahooFinanceSource
+from quantbot.data import CcxtOhlcvSource, CsvDataSource, SyntheticDataSource, YahooFinanceSource, clean_bars
 from quantbot.execution import PaperBroker, TradingRunner
+from quantbot.monitoring import build_health_report, serialize_health
 from quantbot.reporting import write_result
 from quantbot.risk import RiskConfig, RiskManager
 from quantbot.strategies import STRATEGIES, create_strategy
@@ -159,6 +160,8 @@ def build_bootstrap_payload(project_root: Path) -> dict:
         "dataSourceStatus": data_source_status(),
         "defaultCompareStrategies": default_compare_strategies(),
         "starterProfiles": starter_profiles(),
+        "operations": operations_status(),
+        "environmentHints": environment_hints(),
         "assetImages": {symbol: asset_image_path(symbol) for symbol in bootstrap_symbols()},
         "configs": list_configs(project_root),
         "reports": list_reports(project_root),
@@ -470,6 +473,90 @@ def data_source_status() -> dict:
     }
 
 
+def operations_status() -> list[dict]:
+    return [
+        {
+            "name": "종목 범위 관리",
+            "status": "ready",
+            "plain": "주식, ETF, 코인을 자료 종류별로 나누고 배치로 검사할 수 있습니다.",
+        },
+        {
+            "name": "가격 자료 검증",
+            "status": "ready",
+            "plain": "이상한 가격, 중복 가격, 오래된 종목을 걸러낼 수 있습니다.",
+        },
+        {
+            "name": "팩터/최적화 연구",
+            "status": "ready",
+            "plain": "모멘텀, 추세, 흔들림, 거래대금을 섞어 점수를 만들고 파라미터를 비교합니다.",
+        },
+        {
+            "name": "ML 예측 모델",
+            "status": "ready",
+            "plain": "가격 특징으로 다음 수익률을 예측하는 기본 학습 모델을 제공합니다.",
+        },
+        {
+            "name": "포트폴리오 최적화",
+            "status": "ready",
+            "plain": "평균-분산, 리스크 패리티, CVaR 방식으로 비중을 계산합니다.",
+        },
+        {
+            "name": "워크포워드 시험",
+            "status": "ready",
+            "plain": "과거 구간에서 고른 설정이 다음 구간에서도 버티는지 확인할 수 있습니다.",
+        },
+        {
+            "name": "실시간 자료 흐름",
+            "status": "ready",
+            "plain": "주기적으로 가격을 받아 자동 판단에 넘기는 스트림 구조를 제공합니다.",
+        },
+        {
+            "name": "분할 주문",
+            "status": "paper_only",
+            "plain": "TWAP, VWAP, 거래량 제한, 예상 체결 비용을 모의로 계산합니다.",
+        },
+        {
+            "name": "호가창 주문",
+            "status": "paper_only",
+            "plain": "호가 스프레드와 깊이를 보고 지정가 후보를 계산합니다.",
+        },
+        {
+            "name": "주문 상태 관리",
+            "status": "paper_only",
+            "plain": "주문 재시도, 실패, 부분 체결 상태를 추적합니다.",
+        },
+        {
+            "name": "실시간 감시",
+            "status": "ready",
+            "plain": "가격 자료, 후보 종목, 위험 장치, 주문 후보 상태를 점검합니다.",
+        },
+        {
+            "name": "알림/DB/계좌",
+            "status": "ready",
+            "plain": "텔레그램/디스코드/이메일 알림, SQLite 저장, 환율/세금 계산 뼈대를 제공합니다.",
+        },
+        {
+            "name": "실거래 연결",
+            "status": "locked",
+            "plain": "API 키와 별도 허용값이 없으면 실제 주문은 막혀 있습니다.",
+        },
+    ]
+
+
+def environment_hints() -> list[dict]:
+    return [
+        {"key": "QUANTBOT_UNIVERSE_SYMBOLS", "plain": "쉼표로 구분한 직접 종목 목록"},
+        {"key": "QUANTBOT_UNIVERSE_CSV", "plain": "symbol, asset_class, route 열을 가진 종목 CSV"},
+        {"key": "FMP_API_KEY", "plain": "Financial Modeling Prep 전체 주식 목록 수집"},
+        {"key": "TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID", "plain": "텔레그램 알림"},
+        {"key": "DISCORD_WEBHOOK_URL", "plain": "디스코드 알림"},
+        {"key": "ALERT_WEBHOOK_URL", "plain": "일반 웹훅 알림"},
+        {"key": "SMTP_HOST / ALERT_EMAIL_TO", "plain": "이메일 알림"},
+        {"key": "CCXT_API_KEY / CCXT_API_SECRET", "plain": "거래소 계정 연결"},
+        {"key": "TRADING_LIVE_ENABLED=true", "plain": "실거래 잠금 해제용 최종 안전장치"},
+    ]
+
+
 def list_configs(project_root: Path) -> list[str]:
     config_dir = project_root / "configs"
     if not config_dir.exists():
@@ -617,6 +704,7 @@ def execute_backtest(config: BacktestConfig) -> BacktestResult:
 def fetch_market_bars(config: BacktestConfig) -> list:
     data_source = build_data_source(config)
     bars = data_source.fetch(config.symbols)
+    bars, _report = clean_bars(bars)
     if not bars:
         raise ValueError(no_market_data_message(config))
     return bars
@@ -840,6 +928,7 @@ def default_compare_strategies() -> list[str]:
         "volatility_breakout",
         "trend_following",
         "vol_scaled_momentum",
+        "factor_blend",
     ]
 
 
@@ -898,17 +987,17 @@ def starter_profiles() -> list[dict]:
             "label": "전체 시장 넓게 보기",
             "source": "synthetic",
             "symbols": market_presets()["all_assets"],
-            "strategy": "vol_scaled_momentum",
+            "strategy": "factor_blend",
             "initialCapital": 1000,
             "rows": 420,
             "feeBps": 3,
             "slippageBps": 4,
             "compareStrategies": [
+                "factor_blend",
                 "vol_scaled_momentum",
                 "momentum_rotation",
                 "inverse_volatility",
                 "trend_following",
-                "equal_weight_rebalance",
             ],
         },
     ]
@@ -932,6 +1021,7 @@ def friendly_strategy_name(name: str) -> str:
         "trend_following": "큰 상승 흐름만 타기",
         "momentum_rotation": "요즘 강한 종목 고르기",
         "vol_scaled_momentum": "강한 종목, 위험하면 줄이기",
+        "factor_blend": "여러 점수로 좋은 종목 고르기",
         "rsi_mean_reversion": "많이 빠졌을 때 사기",
         "bollinger_mean_reversion": "평소보다 싸지면 사기",
         "zscore_mean_reversion": "평균에서 멀어지면 되돌림 노리기",
@@ -954,6 +1044,7 @@ def plain_strategy_summary(name: str) -> str:
         "trend_following": "큰 흐름이 위쪽일 때만 참여하는 느긋한 방법",
         "momentum_rotation": "최근에 가장 강했던 종목을 골라 갈아타는 방법",
         "vol_scaled_momentum": "강한 종목을 고르되 많이 흔들리면 살 비율을 줄이는 방법",
+        "factor_blend": "상승 흐름, 큰 추세, 흔들림, 거래대금을 함께 점수화해 종목을 고르는 방법",
         "rsi_mean_reversion": "너무 많이 빠졌다고 보일 때 반등을 노리는 방법",
         "bollinger_mean_reversion": "평소 가격 범위보다 싸졌을 때 제자리 복귀를 노리는 방법",
         "zscore_mean_reversion": "평균에서 멀리 벗어나면 다시 돌아온다고 보고 노리는 방법",
@@ -1033,6 +1124,14 @@ def strategy_param_schema(name: str) -> list[dict]:
             {"name": "vol_window", "type": "number", "value": 20},
             {"name": "target_vol", "type": "number", "value": 0.2},
             {"name": "max_weight", "type": "number", "value": 0.8},
+        ],
+        "factor_blend": [
+            {"name": "lookback", "type": "number", "value": 90},
+            {"name": "trend_window", "type": "number", "value": 120},
+            {"name": "vol_window", "type": "number", "value": 20},
+            {"name": "top_k", "type": "number", "value": 5},
+            {"name": "gross_weight", "type": "number", "value": 0.8},
+            {"name": "max_position_weight", "type": "number", "value": 0.25},
         ],
         "equal_weight_rebalance": [
             {"name": "rebalance_every", "type": "number", "value": 20},

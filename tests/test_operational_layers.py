@@ -1,0 +1,176 @@
+import unittest
+import uuid
+import gc
+from datetime import UTC, datetime
+from pathlib import Path
+from unittest.mock import patch
+
+from quantbot.accounting import AccountLedger
+from quantbot.data import CorporateAction, SyntheticDataSource, adjust_for_splits, clean_bars, dividend_events
+from quantbot.execution import (
+    OrderBook,
+    OrderBookLevel,
+    OrderIntent,
+    OrderManager,
+    PaperBroker,
+    available_depth,
+    book_is_tradeable,
+    cap_by_liquidity,
+    estimate_cost,
+    limit_price_from_book,
+    twap,
+    vwap,
+)
+from quantbot.models import AssetClass, Bar, OrderSide, Trade
+from quantbot.portfolio import cvar_weights, mean_variance_weights, risk_parity_weights
+from quantbot.research import factor_scores, optimize_parameters, walk_forward
+from quantbot.storage import SQLiteStore
+from quantbot.streaming import PollingMarketStream
+from quantbot.strategies import create_strategy
+from quantbot.universe import DataRoute, EnvUniverseProvider, UniverseFilter, build_universe, chunk_symbols, filter_universe, sync_universe
+
+
+class OperationalLayerTests(unittest.TestCase):
+    def test_universe_routes_assets_by_symbol_type(self):
+        universe = build_universe(["AAPL", "SPY", "BTC/USDT", "AAPL"])
+        self.assertEqual(len(universe), 3)
+        self.assertEqual(universe[0].asset_class, AssetClass.EQUITY)
+        self.assertEqual(universe[1].asset_class, AssetClass.ETF)
+        self.assertEqual(universe[2].route, DataRoute.CCXT)
+        filtered = filter_universe(universe, UniverseFilter(asset_classes={AssetClass.ETF}))
+        self.assertEqual([member.symbol for member in filtered], ["SPY"])
+        self.assertEqual(len(chunk_symbols([member.symbol for member in universe], 2)), 2)
+        with patch.dict("os.environ", {"QUANTBOT_UNIVERSE_SYMBOLS": "MSFT, ETH/USDT"}):
+            synced = sync_universe([EnvUniverseProvider()])
+        self.assertEqual(synced.source, "env")
+        self.assertEqual([member.symbol for member in synced.members], ["MSFT", "ETH/USDT"])
+
+    def test_data_quality_removes_bad_rows_and_adjusts_splits(self):
+        bars = [
+            Bar(datetime(2026, 1, 1, tzinfo=UTC), "AAPL", 100, 105, 95, 102, 1000),
+            Bar(datetime(2026, 1, 1, tzinfo=UTC), "AAPL", 100, 105, 95, 102, 1000),
+            Bar(datetime(2026, 1, 2, tzinfo=UTC), "AAPL", -1, 105, 95, 102, 1000),
+            Bar(datetime(2026, 1, 3, tzinfo=UTC), "AAPL", 50, 55, 45, 51, 2000),
+        ]
+        clean, report = clean_bars(bars)
+        self.assertEqual(len(clean), 2)
+        self.assertEqual(report.duplicate_rows, 1)
+        self.assertEqual(report.rejected_rows, 1)
+        adjusted = adjust_for_splits(clean, [CorporateAction("AAPL", datetime(2026, 1, 3, tzinfo=UTC), 2.0)])
+        self.assertEqual(adjusted[0].close, 51)
+        self.assertEqual(adjusted[0].volume, 2000)
+        dividends = dividend_events([CorporateAction("AAPL", datetime(2026, 1, 4, tzinfo=UTC), cash_dividend=0.25)])
+        self.assertEqual(dividends[0].cash_dividend, 0.25)
+
+    def test_factor_strategy_and_research_helpers_run(self):
+        bars = SyntheticDataSource(rows=260).fetch(["AAPL", "MSFT", "NVDA", "SPY"])
+        strategy = create_strategy("factor_blend", top_k=2, gross_weight=0.8)
+        result = strategy.generate_targets(_context_from_bars(bars))
+        self.assertLessEqual(len([value for value in result.values() if value > 0]), 2)
+        self.assertGreaterEqual(len(factor_scores(bars)), 1)
+        best = optimize_parameters(
+            bars,
+            "momentum_rotation",
+            {"lookback": [40, 60], "top_k": [1, 2], "weight": [0.8]},
+            initial_capital=1000,
+        )
+        self.assertIn("lookback", best.params)
+        folds = walk_forward(
+            bars,
+            "sma_crossover",
+            {"fast": [5], "slow": [20], "weight": [0.8]},
+            train_size=120,
+            test_size=60,
+            initial_capital=1000,
+        )
+        self.assertGreaterEqual(len(folds), 1)
+        ml_targets = create_strategy("ml_forecast", lookback=80, horizon=5, top_k=2).generate_targets(_context_from_bars(bars))
+        self.assertLessEqual(len([value for value in ml_targets.values() if value > 0]), 2)
+
+    def test_portfolio_optimizers_return_capped_weights(self):
+        bars = SyntheticDataSource(rows=120).fetch(["AAPL", "MSFT", "SPY"])
+        history = {}
+        for bar in bars:
+            history.setdefault(bar.symbol, []).append(bar.close)
+        for weights in [mean_variance_weights(history), risk_parity_weights(history), cvar_weights(history)]:
+            self.assertLessEqual(sum(weights.values()), 1.000001)
+            self.assertTrue(all(value <= 0.35 for value in weights.values()))
+
+    def test_execution_algorithms_split_orders_and_estimate_cost(self):
+        intent = OrderIntent("AAPL", OrderSide.BUY, 100, 200, average_volume=1000)
+        now = datetime(2026, 1, 1, tzinfo=UTC)
+        self.assertEqual(len(twap(intent, now, slices=5)), 5)
+        self.assertAlmostEqual(sum(row.quantity for row in vwap(intent, now)), 100)
+        capped = cap_by_liquidity(intent, max_participation=0.05)
+        self.assertEqual(capped.quantity, 50)
+        cost = estimate_cost(capped, volatility=0.2)
+        self.assertGreater(cost.expected_price, capped.reference_price)
+
+    def test_order_book_and_manager_handle_execution(self):
+        book = OrderBook(
+            "AAPL",
+            bids=[OrderBookLevel(199.9, 40), OrderBookLevel(199.8, 80)],
+            asks=[OrderBookLevel(200.1, 50), OrderBookLevel(200.2, 70)],
+        )
+        price = limit_price_from_book(book, OrderSide.BUY, urgency=0.5)
+        self.assertAlmostEqual(price, 200.0)
+        self.assertGreaterEqual(available_depth(book, OrderSide.BUY, 200.2), 120)
+        self.assertTrue(book_is_tradeable(book, max_spread_pct=0.01))
+
+        state_path = Path("reports/test_manager_state.json")
+        state_path.unlink(missing_ok=True)
+        broker = PaperBroker(state_path=state_path, fill_price=200)
+        manager = OrderManager(broker)
+        order = manager.submit("AAPL", OrderSide.BUY, 1)
+        self.assertEqual(order.status, "filled")
+        state_path.unlink(missing_ok=True)
+
+    def test_storage_streaming_and_accounting_layers(self):
+        db_path = Path(f"reports/test_quantbot_{uuid.uuid4().hex}.sqlite3")
+        store = SQLiteStore(db_path)
+        trade = Trade(datetime(2026, 1, 1, tzinfo=UTC), "AAPL", OrderSide.BUY, 1, 100, 1, 0, "test")
+        store.record_trade(trade)
+        store.record_event("unit_test", {"ok": True})
+        self.assertEqual(store.count("trades"), 1)
+        self.assertEqual(store.count("events"), 1)
+        del store
+        gc.collect()
+        db_path.unlink(missing_ok=True)
+
+        snapshots = []
+        stream = PollingMarketStream(SyntheticDataSource(rows=5), ["BTC/USDT"], interval_seconds=0.001)
+        stream.run(lambda snapshot: snapshots.append(snapshot), max_cycles=1)
+        self.assertEqual(len(snapshots), 1)
+        self.assertIn("BTC/USDT", snapshots[0].prices)
+
+        ledger = AccountLedger()
+        ledger.deposit(1000)
+        buy = Trade(datetime(2026, 1, 1, tzinfo=UTC), "AAPL", OrderSide.BUY, 2, 100, 1, 0, "buy")
+        sell = Trade(datetime(2026, 1, 2, tzinfo=UTC), "AAPL", OrderSide.SELL, 1, 120, 1, 0, "sell")
+        ledger.apply_trade(buy)
+        ledger.apply_trade(sell)
+        ledger.record_dividend("AAPL", 2)
+        self.assertGreater(ledger.realized_pnl(), 0)
+        self.assertGreater(ledger.balance_in_base(), 0)
+
+
+def _context_from_bars(bars):
+    from quantbot.models import Position
+    from quantbot.strategy_base import StrategyContext
+
+    history = {}
+    for bar in bars:
+        history.setdefault(bar.symbol, []).append(bar)
+    latest = max(bar.timestamp for bar in bars)
+    return StrategyContext(
+        timestamp=latest,
+        step=len(next(iter(history.values()))),
+        history=history,
+        positions={symbol: Position(symbol) for symbol in history},
+        cash=1000,
+        equity=1000,
+    )
+
+
+if __name__ == "__main__":
+    unittest.main()

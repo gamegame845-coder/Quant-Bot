@@ -10,6 +10,7 @@ from pathlib import Path
 from quantbot.config import BacktestConfig
 from quantbot.data import CcxtOhlcvSource, CsvDataSource, SyntheticDataSource, YahooFinanceSource
 from quantbot.indicators import max_drawdown, realized_volatility, returns, rsi, sma
+from quantbot.monitoring import build_health_report, serialize_health
 from quantbot.models import Bar, OrderSide, PortfolioSnapshot, Position, Trade
 from quantbot.risk import RiskConfig, RiskManager
 
@@ -188,6 +189,13 @@ class PaperAutoTrader:
     def status(self) -> dict:
         with self.lock:
             equity = self._equity(self.last_prices)
+            health = build_health_report(
+                data_rows=len(self.last_prices),
+                candidate_count=len(self.candidates),
+                order_count=self.cycles[-1]["orders"] if self.cycles else 0,
+                live_enabled=False,
+                risk_reason=self.risk_manager.state.reason,
+            )
             return {
                 "running": self.running,
                 "emergencyStop": self.emergency_stop,
@@ -227,6 +235,7 @@ class PaperAutoTrader:
                 ],
                 "trades": [serialize_trade(trade) for trade in self.trades[-30:]],
                 "cycles": self.cycles[-20:],
+                "health": serialize_health(health),
             }
 
     def load(self) -> None:
