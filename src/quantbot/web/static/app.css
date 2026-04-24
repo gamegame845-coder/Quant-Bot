@@ -801,13 +801,24 @@ tr:last-child td {
 :root {
   --line-strong: #c7d0df;
   --inner: inset 0 1px 0 rgba(255, 255, 255, 0.72);
+  --font-sans: "Pretendard", "Inter", "Segoe UI", "Apple SD Gothic Neo", "Noto Sans KR", Arial, sans-serif;
 }
 
 body {
   background:
-    radial-gradient(circle at top left, rgba(37, 99, 235, 0.12), transparent 320px),
-    linear-gradient(180deg, rgba(15, 118, 110, 0.06), rgba(255, 255, 255, 0) 420px),
+    linear-gradient(180deg, rgba(37, 99, 235, 0.08), rgba(15, 118, 110, 0.035) 340px, rgba(255, 255, 255, 0) 620px),
     var(--bg);
+  font-family: var(--font-sans);
+  line-height: 1.5;
+  letter-spacing: 0;
+}
+
+button,
+input,
+select,
+table {
+  font-family: var(--font-sans);
+  letter-spacing: 0;
 }
 
 .topbar {
@@ -839,6 +850,33 @@ body {
 .panel:hover {
   border-color: var(--line-strong);
   box-shadow: 0 20px 46px rgba(23, 32, 51, 0.12);
+}
+
+.panel-head h2 {
+  color: #172033;
+  font-size: 16px;
+}
+
+.panel-head p,
+#statusLine,
+label small {
+  line-height: 1.5;
+}
+
+label {
+  color: #263348;
+  font-weight: 700;
+}
+
+input,
+select {
+  background: #ffffff;
+  border-color: #c8d2e1;
+  color: #172033;
+}
+
+button {
+  font-weight: 750;
 }
 
 .results-panel .panel-head {
@@ -913,16 +951,31 @@ select,
 }
 
 .table-wrap {
+  max-height: 380px;
+  background: #ffffff;
   box-shadow: var(--inner);
 }
 
 th,
 td {
-  padding: 9px 11px;
+  padding: 10px 12px;
+  vertical-align: middle;
 }
 
 th {
   background: #f6f8fc;
+  color: #475467;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+td {
+  color: #1f2937;
+  font-size: 13px;
+}
+
+tbody tr:nth-child(even) {
+  background: #fbfcff;
 }
 
 tbody tr {
@@ -930,7 +983,38 @@ tbody tr {
 }
 
 tbody tr:hover {
-  background: #f8fbff;
+  background: #f4f8ff;
+}
+
+.compare-table-wrap td:last-child {
+  min-width: 220px;
+  white-space: normal;
+  line-height: 1.45;
+}
+
+.symbol-cell {
+  gap: 8px;
+  font-weight: 750;
+}
+
+.score-pill {
+  font-weight: 800;
+}
+
+.metric span,
+.summary-card span,
+.auto-status-card span,
+.auto-status-card small,
+.asset-card span,
+.subtext {
+  color: #667085;
+}
+
+.metric strong,
+.summary-card strong,
+.auto-status-card strong,
+.asset-card strong {
+  letter-spacing: 0;
 }
 
 @keyframes riseIn {

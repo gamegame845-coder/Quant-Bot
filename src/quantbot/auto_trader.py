@@ -96,7 +96,7 @@ class PaperAutoTrader:
     def configure(self, config: AutoTradeConfig) -> None:
         with self.lock:
             if self.running:
-                raise RuntimeError("자동운용 중에는 설정을 바꿀 수 없습니다. 먼저 정지하세요.")
+                raise RuntimeError("자동 연습 중에는 설정을 바꿀 수 없습니다. 먼저 정지하세요.")
             self.config = config
             self.risk_manager = RiskManager(self.config.risk)
             if not self.positions and not self.trades:
@@ -146,7 +146,7 @@ class PaperAutoTrader:
     def run_once(self) -> dict:
         with self.lock:
             if self.emergency_stop:
-                self._record_cycle("긴급 정지 상태라 분석을 건너뜁니다.", [])
+                self._record_cycle("긴급 정지 상태라 이번 확인을 건너뜁니다.", [])
                 self.save()
                 return self.status()
             bars = self._fetch_bars()
@@ -157,7 +157,7 @@ class PaperAutoTrader:
             targets = self._build_targets(self.candidates)
             orders = self._rebalance(targets, latest_prices)
             selected = [item.symbol for item in self.candidates if item.target_weight > 0]
-            note = f"{len(self.candidates)}개 종목 분석, {len(selected)}개 선택, {len(orders)}개 주문"
+            note = f"{len(self.candidates)}개 종목 확인, {len(selected)}개 선택, {len(orders)}개 모의 주문"
             self._record_cycle(note, orders)
             self.cycle_count += 1
             self.last_run_at = datetime.now(tz=UTC).isoformat()
@@ -414,18 +414,18 @@ def score_candidates(grouped: dict[str, list[Bar]]) -> list[CandidateScore]:
 
 def explain_score(momentum_30d: float, trend_gap: float, vol: float, drawdown: float, rsi_value: float) -> str:
     parts = []
-    parts.append("최근 흐름 좋음" if momentum_30d > 0 else "최근 흐름 약함")
-    parts.append("큰 흐름 위" if trend_gap > 0 else "큰 흐름 아래")
+    parts.append("최근에 잘 올라감" if momentum_30d > 0 else "최근 흐름이 약함")
+    parts.append("큰 흐름이 위쪽" if trend_gap > 0 else "큰 흐름이 아래쪽")
     if vol < 0.45:
-        parts.append("흔들림 낮음")
+        parts.append("덜 흔들림")
     elif vol > 0.8:
-        parts.append("흔들림 큼")
+        parts.append("많이 흔들림")
     if drawdown > 0.12:
-        parts.append("하락폭 주의")
+        parts.append("크게 빠진 적 있음")
     if rsi_value > 75:
-        parts.append("과열 주의")
+        parts.append("너무 오른 느낌")
     elif rsi_value < 35:
-        parts.append("저점권")
+        parts.append("싸 보이는 구간")
     return ", ".join(parts)
 
 

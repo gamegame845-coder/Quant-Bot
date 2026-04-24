@@ -63,15 +63,15 @@ const riskMap = {
 };
 
 const metricLabels = {
-  total_return: "수익",
-  annualized_return: "연 수익",
-  sharpe: "효율 점수",
-  sortino: "하락 방어",
-  calmar: "하락 대비 수익",
-  max_drawdown: "가장 큰 하락",
-  trade_count: "거래 수",
-  fees_paid: "수수료",
-  turnover: "총 거래액",
+  total_return: "번 돈 비율",
+  annualized_return: "1년으로 보면",
+  sharpe: "수익 대비 안정감",
+  sortino: "손실 방어력",
+  calmar: "손실 대비 수익",
+  max_drawdown: "가장 많이 빠진 때",
+  trade_count: "주문 횟수",
+  fees_paid: "거래 비용",
+  turnover: "사고판 총액",
 };
 
 async function init() {
@@ -139,7 +139,7 @@ async function loadBootstrap() {
   toggleBeginnerMode();
   renderEmptyState();
   await loadAutoStatus(false);
-  setStatus("대기 중");
+  setStatus("준비 완료");
 }
 
 function renderStrategies() {
@@ -147,8 +147,8 @@ function renderStrategies() {
   for (const strategy of app.bootstrap.strategies) {
     const option = document.createElement("option");
     option.value = strategy.name;
-    option.textContent = strategy.label ? `${strategy.label} (${strategy.name})` : strategy.name;
-    option.title = strategy.plainSummary || strategy.description || "";
+    option.textContent = strategy.label || strategy.name;
+    option.title = strategy.plainSummary || strategy.description || strategy.name;
     elements.strategy.append(option);
   }
   elements.strategy.value = "momentum_rotation";
@@ -173,7 +173,7 @@ function renderCompareChoices() {
     label.className = "strategy-check";
     label.innerHTML = `
       <input type="checkbox" value="${escapeHtml(strategy.name)}" ${defaults.has(strategy.name) ? "checked" : ""}>
-      <span>${escapeHtml(strategy.label || strategy.name)}<small>${escapeHtml(strategy.name)}</small></span>
+      <span>${escapeHtml(strategy.label || strategy.name)}<small>${escapeHtml(strategy.plainSummary || "정해진 규칙으로 사고파는 방법")}</small></span>
     `;
     elements.compareList.append(label);
   }
@@ -255,7 +255,7 @@ function renderRiskDefaults() {
 
 function renderConfigs() {
   const current = elements.config.value;
-  elements.config.innerHTML = '<option value="">직접 설정</option>';
+  elements.config.innerHTML = '<option value="">직접 고르기</option>';
   for (const path of app.bootstrap.configs || []) {
     const option = document.createElement("option");
     option.value = path;
@@ -268,14 +268,14 @@ function renderConfigs() {
 function renderReports(reports) {
   elements.reports.innerHTML = "";
   if (!reports.length) {
-    elements.reports.innerHTML = `<tr><td colspan="5">리포트 없음</td></tr>`;
+    elements.reports.innerHTML = `<tr><td colspan="5">저장된 기록 없음</td></tr>`;
     return;
   }
   for (const report of reports) {
     const row = document.createElement("tr");
     row.innerHTML = `
       <td>${escapeHtml(report.path)}</td>
-      <td>${escapeHtml(report.strategy || "")}</td>
+      <td>${escapeHtml(displayStrategyName(report.strategy || ""))}</td>
       <td>${formatMoney(report.final_equity)}</td>
       <td class="${classFor(report.total_return)}">${formatPct(report.total_return)}</td>
       <td class="negative">${formatPct(report.max_drawdown)}</td>
@@ -287,19 +287,19 @@ function renderReports(reports) {
 function renderEmptyState() {
   elements.resultGuide.innerHTML = `
     <div class="guide-card">
-      <strong>처음이라면 전략 비교부터</strong>
-      <span>위쪽의 추천 비교 실행을 누르면 여러 전략을 같은 조건으로 비교합니다.</span>
+      <strong>처음이라면 여러 방법 비교부터</strong>
+      <span>위쪽의 추천 방법 비교를 누르면 같은 조건에서 여러 매매 방법을 비교합니다.</span>
     </div>
   `;
   elements.metrics.innerHTML = `
-    <div class="metric ghost-metric"><span>대기</span><strong>전략을 실행하세요</strong></div>
-    <div class="metric ghost-metric"><span>비교</span><strong>전략 비교 버튼</strong></div>
+    <div class="metric ghost-metric"><span>대기</span><strong>매매 방법을 시험하세요</strong></div>
+    <div class="metric ghost-metric"><span>비교</span><strong>여러 방법 비교 버튼</strong></div>
   `;
-  elements.trades.innerHTML = `<tr><td colspan="6">거래 없음</td></tr>`;
-  elements.paper.innerHTML = `<tr><td colspan="5">주문 없음</td></tr>`;
+  elements.trades.innerHTML = `<tr><td colspan="6">아직 사고판 기록 없음</td></tr>`;
+  elements.paper.innerHTML = `<tr><td colspan="5">모의 주문 없음</td></tr>`;
   elements.compareBody.innerHTML = `<tr><td colspan="8">비교 결과 없음</td></tr>`;
-  elements.autoCandidates.innerHTML = `<tr><td colspan="8">자동운용 분석 대기 중</td></tr>`;
-  elements.autoTrades.innerHTML = `<tr><td colspan="6">페이퍼 주문 없음</td></tr>`;
+  elements.autoCandidates.innerHTML = `<tr><td colspan="8">자동 연습 분석 대기 중</td></tr>`;
+  elements.autoTrades.innerHTML = `<tr><td colspan="6">모의 주문 없음</td></tr>`;
   elements.autoAssetCards.innerHTML = "";
   elements.compareSummary.innerHTML = "";
   drawEquity([]);
@@ -308,21 +308,21 @@ function renderEmptyState() {
 
 async function runBacktest() {
   await withBusy(elements.run, "실행 중", async () => {
-    setStatus("단일 전략 백테스트 중");
+    setStatus("과거 자료로 시험 중");
     const data = await request("/api/backtest", {
       method: "POST",
       body: JSON.stringify(buildPayload()),
     });
     renderBacktest(data.result);
     renderReports(data.availableReports || []);
-    showToast("백테스트 완료");
-    setStatus(`${data.result.strategy} 완료`);
+    showToast("과거 데이터 시험 완료");
+    setStatus(`${displayStrategyName(data.result.strategy)} 완료`);
   });
 }
 
 async function runCompare() {
   await withBusy(elements.compare, "비교 중", async () => {
-    setStatus("여러 전략 비교 중");
+    setStatus("여러 매매 방법 비교 중");
     const payload = buildPayload();
     payload.compareStrategies = selectedCompareStrategies();
     const data = await request("/api/compare", {
@@ -332,14 +332,14 @@ async function runCompare() {
     renderCompare(data);
     switchTab("compare");
     const leader = data.leader?.label || data.leader?.strategy || "추천 후보";
-    showToast(`${leader} 전략이 가장 균형 잡힌 후보입니다`);
-    setStatus("전략 비교 완료");
+    showToast(`${leader} 방법이 가장 균형 잡힌 후보입니다`);
+    setStatus("방법 비교 완료");
   });
 }
 
 async function runPaperPlan() {
   await withBusy(elements.paperPlan, "계산 중", async () => {
-    setStatus("페이퍼 주문 계산 중");
+    setStatus("모의 주문 계산 중");
     const payload = buildPayload();
     payload.saveLedger = elements.saveLedger.checked;
     const data = await request("/api/paper-plan", {
@@ -348,8 +348,8 @@ async function runPaperPlan() {
     });
     renderPaperOrders(data.orders || [], data);
     switchTab("paper");
-    showToast(data.saved ? `장부 저장: ${data.ledger}` : "페이퍼 주문 계산 완료");
-    setStatus("페이퍼 대기 중");
+    showToast(data.saved ? `연습 기록 저장: ${data.ledger}` : "모의 주문 계산 완료");
+    setStatus("모의 주문 대기 중");
   });
 }
 
@@ -370,8 +370,8 @@ async function startAutoTrading() {
     });
     renderAutoStatus(data);
     switchTab("auto");
-    showToast("페이퍼 자동운용을 시작했습니다");
-    setStatus("자동운용 실행 중");
+    showToast("실제 돈 없이 자동 연습을 시작했습니다");
+    setStatus("자동 연습 실행 중");
   });
 }
 
@@ -383,8 +383,8 @@ async function stopAutoTrading() {
     });
     renderAutoStatus(data);
     switchTab("auto");
-    showToast("긴급 정지했습니다");
-    setStatus("자동운용 정지");
+    showToast("자동 연습을 긴급 정지했습니다");
+    setStatus("자동 연습 정지");
   });
 }
 
@@ -396,7 +396,7 @@ async function tickAutoTrading() {
     });
     renderAutoStatus(data);
     switchTab("auto");
-    showToast("한 번 분석을 완료했습니다");
+    showToast("지금 기준 확인을 완료했습니다");
   });
 }
 
@@ -408,7 +408,7 @@ async function resetAutoTrading() {
     });
     renderAutoStatus(data);
     switchTab("auto");
-    showToast("페이퍼 자동운용 장부를 초기화했습니다");
+    showToast("자동 연습 기록을 비웠습니다");
   });
 }
 
@@ -427,13 +427,14 @@ function renderAutoStatus(data) {
 }
 
 function renderAutoStatusCard(data) {
-  const state = data.emergencyStop ? "긴급 정지" : data.running ? "자동운용 중" : "대기 중";
+  const state = data.emergencyStop ? "긴급 정지" : data.running ? "자동 연습 중" : "대기 중";
+  const lastRun = data.lastRunAt ? ` · 최근 확인 ${formatTime(data.lastRunAt)}` : "";
   elements.autoStatus.classList.toggle("danger-state", Boolean(data.emergencyStop));
   elements.autoStatus.classList.toggle("stopped", !data.running && !data.emergencyStop);
   elements.autoStatus.innerHTML = `
-    <span>자동운용 상태</span>
+    <span>자동 연습 상태</span>
     <strong>${state}</strong>
-    <small>평가금액 ${formatMoney(data.equity)} · 현금 ${formatMoney(data.cash)} · ${data.cycleCount || 0}회 분석</small>
+    <small>현재 돈 ${formatMoney(data.equity)} · 남은 현금 ${formatMoney(data.cash)} · ${data.cycleCount || 0}회 확인${lastRun}</small>
   `;
   if (data.config) {
     elements.autoInterval.value = data.config.intervalSeconds || elements.autoInterval.value;
@@ -446,7 +447,7 @@ function renderAutoAssets(data) {
   const rows = selected.length ? selected : (data.candidates || []).slice(0, 6);
   elements.autoAssetCards.innerHTML = "";
   if (!rows.length) {
-    elements.autoAssetCards.innerHTML = `<div class="guide-card"><strong>종목 분석 대기 중</strong><span>지금 한 번 분석을 누르면 후보 종목 이미지와 점수가 표시됩니다.</span></div>`;
+    elements.autoAssetCards.innerHTML = `<div class="guide-card"><strong>아직 고른 종목 없음</strong><span>지금 확인을 누르면 후보 종목 이미지와 관심 점수가 표시됩니다.</span></div>`;
     return;
   }
   for (const item of rows) {
@@ -456,7 +457,7 @@ function renderAutoAssets(data) {
       <img src="${escapeHtml(item.image)}" alt="${escapeHtml(item.symbol)}">
       <div>
         <strong>${escapeHtml(item.symbol)}</strong>
-        <span>점수 ${formatNumber(item.score, 1)} · 목표 ${formatPct(item.targetWeight)}</span>
+        <span>관심 점수 ${formatNumber(item.score, 1)} · 살 비율 ${formatPct(item.targetWeight)}</span>
       </div>
     `;
     elements.autoAssetCards.append(card);
@@ -466,7 +467,7 @@ function renderAutoAssets(data) {
 function renderAutoCandidates(candidates) {
   elements.autoCandidates.innerHTML = "";
   if (!candidates.length) {
-    elements.autoCandidates.innerHTML = `<tr><td colspan="8">자동운용 분석 대기 중</td></tr>`;
+    elements.autoCandidates.innerHTML = `<tr><td colspan="8">자동 연습 분석 대기 중</td></tr>`;
     return;
   }
   candidates.forEach((item, index) => {
@@ -489,7 +490,7 @@ function renderAutoCandidates(candidates) {
 function renderAutoTrades(trades) {
   elements.autoTrades.innerHTML = "";
   if (!trades.length) {
-    elements.autoTrades.innerHTML = `<tr><td colspan="6">페이퍼 주문 없음</td></tr>`;
+    elements.autoTrades.innerHTML = `<tr><td colspan="6">모의 주문 없음</td></tr>`;
     return;
   }
   for (const trade of trades.slice().reverse()) {
@@ -497,7 +498,7 @@ function renderAutoTrades(trades) {
     row.innerHTML = `
       <td>${formatTime(trade.timestamp)}</td>
       <td><span class="symbol-cell"><img src="${escapeHtml(trade.image)}" alt="">${escapeHtml(trade.symbol)}</span></td>
-      <td>${trade.side === "buy" ? "매수" : "매도"}</td>
+      <td>${friendlySide(trade.side)}</td>
       <td>${formatNumber(trade.quantity, 6)}</td>
       <td>${formatMoney(trade.price)}</td>
       <td>${formatMoney(trade.notional)}</td>
@@ -547,14 +548,14 @@ function selectedCompareStrategies() {
 function renderBacktest(result) {
   const metrics = result.metrics || {};
   const rows = [
-    ["마지막 금액", formatMoney(result.finalEquity)],
-    ["수익", formatPct(metrics.total_return), metrics.total_return],
-    ["효율 점수", formatNumber(metrics.sharpe)],
-    ["가장 큰 하락", formatPct(metrics.max_drawdown), -metrics.max_drawdown],
-    ["거래 수", formatInteger(result.tradeCount)],
-    ["수수료", formatMoney(metrics.fees_paid)],
-    ["총 거래액", formatMoney(metrics.turnover)],
-    ["안전장치", result.riskReason || "정상"],
+    ["마지막 돈", formatMoney(result.finalEquity)],
+    ["번 돈 비율", formatPct(metrics.total_return), metrics.total_return],
+    ["수익 대비 안정감", formatNumber(metrics.sharpe)],
+    ["가장 많이 빠진 때", formatPct(metrics.max_drawdown), -metrics.max_drawdown],
+    ["주문 횟수", formatInteger(result.tradeCount)],
+    ["거래 비용", formatMoney(metrics.fees_paid)],
+    ["사고판 총액", formatMoney(metrics.turnover)],
+    ["돈 지키기 장치", result.riskReason || "정상"],
   ];
   elements.metrics.innerHTML = "";
   for (const [label, value, score] of rows) {
@@ -576,18 +577,18 @@ function renderResultGuide(result) {
   const maxDrop = Number(metrics.max_drawdown || 0);
   let tone = "neutral";
   let title = "결과를 확인했습니다";
-  let body = "수익과 가장 큰 하락을 함께 보세요. 수익이 높아도 하락폭이 크면 초보 단계에서는 부담이 큽니다.";
+  let body = "얼마나 벌었는지와 중간에 얼마나 빠졌는지를 함께 보세요. 많이 벌어도 크게 흔들리면 실제로 버티기 어렵습니다.";
   if (totalReturn > 0 && maxDrop < 0.08) {
     tone = "good";
-    title = "수익과 방어가 모두 괜찮습니다";
-    body = "샘플 기준으로는 비교적 안정적인 결과입니다. 바로 실거래보다 페이퍼 주문으로 한 번 더 확인하세요.";
+    title = "수익과 안정감이 모두 괜찮습니다";
+    body = "연습 자료 기준으로는 비교적 안정적인 결과입니다. 바로 실거래보다 모의 주문으로 한 번 더 확인하세요.";
   } else if (totalReturn > 0) {
-    title = "수익은 났지만 흔들림을 확인하세요";
-    body = "수익이 있어도 중간 하락이 크면 실제 운용에서 버티기 어렵습니다. 전략 비교 탭에서 더 안정적인 후보를 찾아보세요.";
+    title = "돈은 벌었지만 흔들림을 확인하세요";
+    body = "수익이 있어도 중간 손실이 크면 실제 운용에서 버티기 어렵습니다. 방법 비교 탭에서 더 안정적인 후보를 찾아보세요.";
   } else if (maxDrop > 0.1) {
     tone = "warn";
     title = "초보자에게는 부담스러운 결과입니다";
-    body = "가장 큰 하락이 큽니다. 투자 비중을 줄이거나 안정형 전략과 비교하는 편이 좋습니다.";
+    body = "중간에 크게 빠진 구간이 있습니다. 살 비율을 줄이거나 안정형 방법과 비교하는 편이 좋습니다.";
   }
   elements.resultGuide.innerHTML = `
     <div class="guide-card ${tone}">
@@ -603,14 +604,14 @@ function renderCompare(data) {
   renderCompareTable(app.compareRows);
   drawCompare(app.compareRows);
   if (data.errors?.length) {
-    showToast(`${data.errors.length}개 전략은 조건이 맞지 않아 건너뛰었습니다`, true);
+    showToast(`${data.errors.length}개 방법은 조건이 맞지 않아 건너뛰었습니다`, true);
   }
   const leader = data.leader;
   if (leader) {
     elements.resultGuide.innerHTML = `
       <div class="guide-card good">
-        <strong>${escapeHtml(leader.label || leader.strategy)} 전략이 균형 후보입니다</strong>
-        <span>안정 점수는 수익, 가장 큰 하락, 효율 점수, 거래 수를 함께 본 값입니다.</span>
+        <strong>${escapeHtml(leader.label || leader.strategy)} 방법이 균형 후보입니다</strong>
+        <span>추천 점수는 번 돈, 크게 빠진 정도, 안정감, 주문 횟수를 함께 본 값입니다.</span>
       </div>
     `;
   }
@@ -618,9 +619,9 @@ function renderCompare(data) {
 
 function renderCompareSummary(summary) {
   const cards = [
-    ["균형 후보", summary.balanced],
-    ["수익 후보", summary.bestReturn],
-    ["방어 후보", summary.lowestRisk],
+    ["균형형 추천", summary.balanced],
+    ["수익형 추천", summary.bestReturn],
+    ["안정형 추천", summary.lowestRisk],
   ];
   elements.compareSummary.innerHTML = cards
     .map(([title, item]) => {
@@ -631,7 +632,7 @@ function renderCompareSummary(summary) {
         <div class="summary-card">
           <span>${title}</span>
           <strong>${escapeHtml(item.label || item.strategy)}</strong>
-          <small>수익 ${formatPct(item.totalReturn)} · 하락 ${formatPct(item.maxDrop)} · 점수 ${formatNumber(item.balanceScore, 1)}</small>
+          <small>번 돈 ${formatPct(item.totalReturn)} · 빠진 정도 ${formatPct(item.maxDrop)} · 추천 점수 ${formatNumber(item.balanceScore, 1)}</small>
         </div>
       `;
     })
@@ -649,7 +650,7 @@ function renderCompareTable(rows) {
     tr.className = index === 0 ? "leader-row" : "";
     tr.innerHTML = `
       <td>${index + 1}</td>
-      <td><strong>${escapeHtml(row.label || row.strategy)}</strong><span class="subtext">${escapeHtml(row.strategy)}</span></td>
+      <td><strong>${escapeHtml(row.label || row.strategy)}</strong><span class="subtext">${escapeHtml(row.plainSummary || "")}</span></td>
       <td><div class="score-pill">${formatNumber(row.balanceScore, 1)}</div></td>
       <td class="${classFor(row.totalReturn)}">${formatPct(row.totalReturn)}</td>
       <td class="negative">${formatPct(row.maxDrop)}</td>
@@ -664,7 +665,7 @@ function renderCompareTable(rows) {
 function renderTrades(trades) {
   elements.trades.innerHTML = "";
   if (!trades.length) {
-    elements.trades.innerHTML = `<tr><td colspan="6">거래 없음</td></tr>`;
+    elements.trades.innerHTML = `<tr><td colspan="6">아직 사고판 기록 없음</td></tr>`;
     return;
   }
   for (const trade of trades.slice().reverse()) {
@@ -672,7 +673,7 @@ function renderTrades(trades) {
     row.innerHTML = `
       <td>${formatTime(trade.timestamp)}</td>
       <td>${escapeHtml(trade.symbol)}</td>
-      <td>${trade.side.toUpperCase()}</td>
+      <td>${friendlySide(trade.side)}</td>
       <td>${formatNumber(trade.quantity, 6)}</td>
       <td>${formatMoney(trade.price)}</td>
       <td>${formatMoney(trade.fee)}</td>
@@ -684,14 +685,14 @@ function renderTrades(trades) {
 function renderPaperOrders(orders, data) {
   elements.paper.innerHTML = "";
   if (!orders.length) {
-    elements.paper.innerHTML = `<tr><td colspan="5">주문 없음</td></tr>`;
+    elements.paper.innerHTML = `<tr><td colspan="5">모의 주문 없음</td></tr>`;
     return;
   }
   for (const order of orders) {
     const row = document.createElement("tr");
     row.innerHTML = `
       <td>${escapeHtml(order.symbol)}</td>
-      <td>${order.side.toUpperCase()}</td>
+      <td>${friendlySide(order.side)}</td>
       <td>${formatNumber(order.quantity, 6)}</td>
       <td>${formatMoney(order.price)}</td>
       <td>${formatMoney(order.notional)}</td>
@@ -727,7 +728,7 @@ function drawCompare(rows) {
   const height = 280;
   drawGrid(ctx, width, height);
   if (!rows.length) {
-    drawEmptyText(ctx, "전략 비교 대기 중");
+    drawEmptyText(ctx, "방법 비교 대기 중");
     return;
   }
   const maxScore = Math.max(...rows.map((row) => row.balanceScore), 1);
@@ -759,7 +760,7 @@ function prepareCanvas(canvas, height) {
   ctx.clearRect(0, 0, width, height);
   ctx.fillStyle = "#fbfcfe";
   ctx.fillRect(0, 0, width, height);
-  ctx.font = "12px Arial";
+  ctx.font = '12px "Pretendard", "Inter", "Segoe UI", "Apple SD Gothic Neo", "Noto Sans KR", Arial, sans-serif';
   return ctx;
 }
 
@@ -846,6 +847,20 @@ function selectedStrategy() {
   return app.bootstrap?.strategies?.find((item) => item.name === elements.strategy.value);
 }
 
+function displayStrategyName(name) {
+  const strategy = app.bootstrap?.strategies?.find((item) => item.name === name);
+  return strategy?.label || name;
+}
+
+function friendlySide(side) {
+  const normalized = String(side || "").toLowerCase();
+  if (normalized === "buy") return "사기";
+  if (normalized === "sell") return "팔기";
+  if (normalized === "short") return "내릴 때 수익 노리기";
+  if (normalized === "cover") return "내릴 때 수익 정리";
+  return String(side || "-");
+}
+
 function setActive(selector, activeButton) {
   $$(selector).forEach((button) => button.classList.remove("active"));
   activeButton.classList.add("active");
@@ -877,27 +892,27 @@ function showToast(message, isError = false) {
 
 function friendlyParam(name) {
   const labels = {
-    fast: "빠른 기준",
-    slow: "느린 기준",
-    weight: "투자 비중",
-    lookback: "되돌아볼 기간",
+    fast: "짧게 보는 기간",
+    slow: "길게 보는 기간",
+    weight: "돈을 넣을 비율",
+    lookback: "과거 며칠을 볼지",
     top_k: "고를 종목 수",
-    window: "계산 기간",
-    oversold: "싸다고 볼 선",
-    overbought: "비싸다고 볼 선",
-    stdevs: "밴드 폭",
-    entry_z: "진입 기준",
-    exit_z: "청산 기준",
-    gross_weight: "전체 비중",
-    levels: "구간 수",
-    max_weight: "최대 비중",
-    k: "돌파 강도",
-    entry_window: "돌파 기간",
-    exit_window: "나갈 기간",
-    ma_window: "큰 흐름 기준",
-    vol_window: "흔들림 기간",
+    window: "계산에 볼 기간",
+    oversold: "너무 내려간 기준",
+    overbought: "너무 오른 기준",
+    stdevs: "평소 범위 넓이",
+    entry_z: "들어갈 기준",
+    exit_z: "나올 기준",
+    gross_weight: "전체에 넣을 비율",
+    levels: "가격 구간 수",
+    max_weight: "최대 투자 비율",
+    k: "움직임 감도",
+    entry_window: "뚫고 올라오는 기준 기간",
+    exit_window: "나오는 기준 기간",
+    ma_window: "큰 흐름 기준 기간",
+    vol_window: "흔들림 계산 기간",
     target_vol: "목표 흔들림",
-    rebalance_every: "다시 맞출 주기",
+    rebalance_every: "다시 맞추는 간격",
   };
   return labels[name] || name;
 }
@@ -922,7 +937,22 @@ function formatInteger(value) {
 }
 
 function formatTime(value) {
-  return String(value || "").replace("T", " ").slice(0, 19);
+  if (!value) return "-";
+  const source = String(value);
+  const date = new Date(source.endsWith("Z") || /[+-]\d{2}:?\d{2}$/.test(source) ? source : `${source}Z`);
+  if (Number.isNaN(date.getTime())) return source.replace("T", " ").slice(0, 19);
+  const parts = new Intl.DateTimeFormat("ko-KR", {
+    timeZone: "Asia/Seoul",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  }).formatToParts(date);
+  const get = (type) => parts.find((part) => part.type === type)?.value || "";
+  return `${get("year")}-${get("month")}-${get("day")} ${get("hour")}:${get("minute")}:${get("second")} KST`;
 }
 
 function classFor(value) {

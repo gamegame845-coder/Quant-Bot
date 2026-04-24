@@ -280,7 +280,7 @@ def run_dashboard_compare(payload: dict, project_root: Path) -> dict:
     requested = payload.get("compareStrategies") or default_compare_strategies()
     strategy_names = [str(name) for name in requested if str(name) in STRATEGIES and str(name) != "composite"]
     if not strategy_names:
-        raise ValueError("At least one strategy is required for comparison")
+        raise ValueError("비교할 매매 방법을 하나 이상 골라주세요")
 
     rows = []
     curves = {}
@@ -383,7 +383,7 @@ def payload_to_config(payload: dict, project_root: Path) -> BacktestConfig:
     if payload.get("configPath"):
         path = (project_root / str(payload["configPath"])).resolve()
         if not is_relative_to(path, project_root.resolve()):
-            raise ValueError("Config path is outside the project")
+            raise ValueError("설정 파일 위치가 프로젝트 밖입니다")
         return load_backtest_config(path)
 
     risk_payload = payload.get("risk", {})
@@ -423,7 +423,7 @@ def normalize_symbols(value: object) -> list[str]:
         symbols = []
     symbols = [symbol for symbol in symbols if symbol]
     if not symbols:
-        raise ValueError("At least one symbol is required")
+        raise ValueError("살펴볼 종목을 하나 이상 입력해주세요")
     return symbols
 
 
@@ -431,7 +431,7 @@ def build_strategy(config: BacktestConfig):
     params = dict(config.strategy_params)
     if config.strategy == "pairs_trading":
         if len(config.symbols) < 2:
-            raise ValueError("pairs_trading needs at least two symbols")
+            raise ValueError("짝꿍 종목 방식은 종목이 2개 이상 필요합니다")
         params.setdefault("base_symbol", config.symbols[0])
         params.setdefault("quote_symbol", config.symbols[1])
     return create_strategy(config.strategy, **params)
@@ -442,13 +442,13 @@ def build_data_source(config: BacktestConfig):
         return SyntheticDataSource(rows=config.rows)
     if config.source == "csv":
         if not config.csv_path:
-            raise ValueError("CSV source needs csvPath")
+            raise ValueError("내 파일을 쓰려면 가격 파일 위치가 필요합니다")
         return CsvDataSource(config.csv_path)
     if config.source == "yahoo":
         return YahooFinanceSource()
     if config.source == "ccxt":
         return CcxtOhlcvSource(limit=config.rows)
-    raise ValueError(f"Unknown source: {config.source}")
+    raise ValueError(f"알 수 없는 가격 자료입니다: {config.source}")
 
 
 def serialize_result(result: BacktestResult) -> dict:
@@ -521,7 +521,7 @@ def risk_level(max_drawdown: float) -> str:
         return "낮음"
     if max_drawdown < 0.12:
         return "보통"
-    return "높음"
+    return "높음 - 주의"
 
 
 def build_compare_summary(rows: list[dict]) -> dict:
@@ -555,7 +555,7 @@ def starter_profiles() -> list[dict]:
     return [
         {
             "id": "beginner_crypto",
-            "label": "코인 기본 연습",
+            "label": "코인 쉬운 연습",
             "source": "synthetic",
             "symbols": ["BTC/USDT", "ETH/USDT", "SOL/USDT"],
             "strategy": "momentum_rotation",
@@ -595,38 +595,46 @@ def default_strategy_params(name: str) -> dict:
 
 def friendly_strategy_name(name: str) -> str:
     names = {
-        "buy_and_hold": "그냥 보유",
-        "sma_crossover": "이동평균 추세",
-        "ema_crossover": "빠른 추세",
-        "macd_trend": "추세 확인",
-        "donchian_breakout": "박스 돌파",
-        "volatility_breakout": "변동성 돌파",
-        "trend_following": "큰 흐름 추종",
-        "momentum_rotation": "강한 종목 갈아타기",
-        "vol_scaled_momentum": "위험 조절 모멘텀",
-        "rsi_mean_reversion": "RSI 저점 매수",
-        "bollinger_mean_reversion": "밴드 되돌림",
-        "zscore_mean_reversion": "평균 회귀",
-        "pairs_trading": "짝꿍 종목 균형",
-        "grid_trading": "구간 매매",
-        "equal_weight_rebalance": "같은 비중 나누기",
-        "inverse_volatility": "덜 흔들리는 쪽 더 담기",
+        "buy_and_hold": "사서 기다리기",
+        "sma_crossover": "흐름 좋아지면 사기",
+        "ema_crossover": "빠른 흐름 따라가기",
+        "macd_trend": "상승 신호 따라가기",
+        "donchian_breakout": "새 고점 돌파 따라가기",
+        "volatility_breakout": "크게 움직이면 따라가기",
+        "trend_following": "큰 상승 흐름만 타기",
+        "momentum_rotation": "요즘 강한 종목 고르기",
+        "vol_scaled_momentum": "강한 종목, 위험하면 줄이기",
+        "rsi_mean_reversion": "많이 빠졌을 때 사기",
+        "bollinger_mean_reversion": "평소보다 싸지면 사기",
+        "zscore_mean_reversion": "평균에서 멀어지면 되돌림 노리기",
+        "pairs_trading": "서로 닮은 두 종목 차이 노리기",
+        "grid_trading": "가격 구간마다 나눠 사팔기",
+        "equal_weight_rebalance": "똑같이 나눠 담기",
+        "inverse_volatility": "덜 흔들리는 종목 더 담기",
     }
     return names.get(name, name)
 
 
 def plain_strategy_summary(name: str) -> str:
     summaries = {
-        "sma_crossover": "가격 흐름이 좋아질 때만 따라붙는 기본 추세 전략",
-        "momentum_rotation": "최근 강했던 종목을 골라 갈아타는 전략",
-        "inverse_volatility": "덜 흔들린 종목에 더 많은 비중을 주는 안정형 전략",
-        "rsi_mean_reversion": "많이 빠졌다고 보이는 구간에서 되돌림을 노리는 전략",
-        "bollinger_mean_reversion": "평소 범위 밖으로 밀렸을 때 제자리 복귀를 노리는 전략",
-        "volatility_breakout": "큰 움직임이 시작될 때 따라붙는 공격형 전략",
-        "trend_following": "큰 흐름이 위쪽일 때만 참여하는 느긋한 전략",
-        "vol_scaled_momentum": "강한 종목을 사되 흔들림이 커지면 비중을 줄이는 전략",
+        "buy_and_hold": "처음에 사고 중간에 자주 바꾸지 않는 가장 단순한 방법",
+        "sma_crossover": "짧은 흐름이 긴 흐름보다 좋아질 때만 사는 기본 방법",
+        "ema_crossover": "최근 가격 변화에 더 빠르게 반응해서 따라가는 방법",
+        "macd_trend": "상승 신호가 보일 때만 참여하는 방법",
+        "donchian_breakout": "최근 최고가를 뚫고 올라갈 때 강하다고 보고 따라가는 방법",
+        "volatility_breakout": "평소보다 크게 움직이기 시작하면 기회를 찾는 공격적인 방법",
+        "trend_following": "큰 흐름이 위쪽일 때만 참여하는 느긋한 방법",
+        "momentum_rotation": "최근에 가장 강했던 종목을 골라 갈아타는 방법",
+        "vol_scaled_momentum": "강한 종목을 고르되 많이 흔들리면 살 비율을 줄이는 방법",
+        "rsi_mean_reversion": "너무 많이 빠졌다고 보일 때 반등을 노리는 방법",
+        "bollinger_mean_reversion": "평소 가격 범위보다 싸졌을 때 제자리 복귀를 노리는 방법",
+        "zscore_mean_reversion": "평균에서 멀리 벗어나면 다시 돌아온다고 보고 노리는 방법",
+        "pairs_trading": "서로 비슷하게 움직이던 두 종목의 차이가 벌어졌을 때 되돌림을 노리는 방법",
+        "grid_trading": "가격 구간을 나눠 조금씩 사고파는 방법",
+        "equal_weight_rebalance": "여러 종목에 돈을 비슷하게 나눠 담고 주기적으로 다시 맞추는 방법",
+        "inverse_volatility": "덜 흔들린 종목에 돈을 조금 더 배분하는 안정형 방법",
     }
-    return summaries.get(name, "정해진 규칙으로 사고파는 자동 전략")
+    return summaries.get(name, "정해진 규칙으로 사고파는 자동 매매 방법")
 
 
 def strategy_param_schema(name: str) -> list[dict]:

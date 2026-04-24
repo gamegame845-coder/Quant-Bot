@@ -22,46 +22,46 @@
       </label>
       <button class="ghost" id="starterBtn" type="button">추천값 적용</button>
       <button class="ghost" id="refreshBtn" type="button">새로고침</button>
-      <button class="secondary" id="compareBtn" type="button">전략 비교</button>
-      <button class="secondary" id="autoStartBtn" type="button">자동운용 시작</button>
+      <button class="secondary" id="compareBtn" type="button">여러 방법 비교</button>
+      <button class="secondary" id="autoStartBtn" type="button">자동 연습 시작</button>
       <button class="danger" id="autoStopBtn" type="button">긴급 정지</button>
-      <button class="primary" id="runBtn" type="button">백테스트 실행</button>
+      <button class="primary" id="runBtn" type="button">과거 데이터로 시험</button>
     </div>
   </header>
 
   <section class="starter-strip" aria-label="초보자 흐름">
     <div class="starter-step active">
       <span>1</span>
-      <strong>추천값</strong>
-      <small>샘플 데이터로 안전하게 시작</small>
+      <strong>쉬운 시작</strong>
+      <small>연습용 자료로 안전하게 시작</small>
     </div>
     <div class="starter-step">
       <span>2</span>
-      <strong>전략 비교</strong>
-      <small>수익과 하락을 함께 확인</small>
+      <strong>방법 비교</strong>
+      <small>벌 수 있는 정도와 버틸 손실 확인</small>
     </div>
     <div class="starter-step">
       <span>3</span>
-      <strong>페이퍼</strong>
+      <strong>모의 주문</strong>
       <small>실제 돈 없이 주문 연습</small>
     </div>
     <div class="starter-actions">
-      <select id="starterProfileSelect" title="추천 실험"></select>
-      <button class="secondary" id="starterCompareBtn" type="button">추천 비교 실행</button>
+      <select id="starterProfileSelect" title="추천 연습"></select>
+      <button class="secondary" id="starterCompareBtn" type="button">추천 방법 비교</button>
     </div>
   </section>
 
   <main class="layout">
     <section class="panel controls-panel">
       <div class="panel-head">
-        <h2>실험 설정</h2>
+        <h2>연습 설정</h2>
         <select id="configSelect" class="advanced-only" title="설정 파일">
-          <option value="">직접 설정</option>
+          <option value="">직접 고르기</option>
         </select>
       </div>
 
       <div class="field">
-        <label>시장</label>
+        <label>투자 대상</label>
         <div class="segmented two" id="marketPreset">
           <button type="button" data-preset="crypto" class="active">코인</button>
           <button type="button" data-preset="equity">주식/ETF</button>
@@ -69,27 +69,27 @@
       </div>
 
       <div class="field">
-        <label>데이터</label>
+        <label>가격 자료</label>
         <div class="segmented four" id="sourceSelect">
-          <button type="button" data-source="synthetic" class="active">샘플</button>
-          <button type="button" data-source="yahoo">Yahoo</button>
-          <button type="button" data-source="ccxt">CCXT</button>
-          <button type="button" data-source="csv">CSV</button>
+          <button type="button" data-source="synthetic" class="active">연습용</button>
+          <button type="button" data-source="yahoo">주식 자료</button>
+          <button type="button" data-source="ccxt">코인 자료</button>
+          <button type="button" data-source="csv">내 파일</button>
         </div>
       </div>
 
       <div class="field">
-        <label for="symbolsInput">종목</label>
+        <label for="symbolsInput">살펴볼 종목</label>
         <input id="symbolsInput" type="text" value="BTC/USDT, ETH/USDT, SOL/USDT">
       </div>
 
       <div class="field csv-field hidden advanced-only">
-        <label for="csvPathInput">CSV 경로</label>
+        <label for="csvPathInput">가격 파일 위치</label>
         <input id="csvPathInput" type="text" placeholder="data/prices.csv">
       </div>
 
       <div class="field">
-        <label for="strategySelect">단일 전략</label>
+        <label for="strategySelect">사용할 매매 방법</label>
         <select id="strategySelect"></select>
       </div>
 
@@ -99,22 +99,22 @@
 
       <div class="split">
         <div class="field">
-          <label for="capitalInput">시작 금액</label>
+          <label for="capitalInput">연습 시작 돈</label>
           <input id="capitalInput" type="number" min="100" step="100" value="1000">
         </div>
         <div class="field">
-          <label for="rowsInput">데이터 길이</label>
+          <label for="rowsInput">살펴볼 기간</label>
           <input id="rowsInput" type="number" min="60" step="10" value="500">
         </div>
       </div>
 
       <div class="split advanced-only">
         <div class="field">
-          <label for="feeInput">수수료 bps</label>
+          <label for="feeInput">거래 비용</label>
           <input id="feeInput" type="number" min="0" step="1" value="10">
         </div>
         <div class="field">
-          <label for="slippageInput">가격 밀림 bps</label>
+          <label for="slippageInput">주문 가격 여유</label>
           <input id="slippageInput" type="number" min="0" step="1" value="5">
         </div>
       </div>
@@ -122,8 +122,8 @@
 
     <section class="panel risk-panel">
       <div class="panel-head">
-        <h2>안전장치</h2>
-        <span class="badge">실거래 잠금</span>
+        <h2>돈 지키기 설정</h2>
+        <span class="badge">실제 주문 안 함</span>
       </div>
 
       <div class="risk-meter">
@@ -140,44 +140,44 @@
       </div>
 
       <div class="risk-grid advanced-only">
-        <label>종목당 최대<input id="riskMaxPosition" type="number" step="0.01"></label>
-        <label>전체 투자 최대<input id="riskMaxGross" type="number" step="0.01"></label>
+        <label>한 종목 최대 비율<input id="riskMaxPosition" type="number" step="0.01"></label>
+        <label>전체 투자 비율<input id="riskMaxGross" type="number" step="0.01"></label>
         <label>남겨둘 현금<input id="riskMinCash" type="number" step="0.01"></label>
         <label>하루 손실 제한<input id="riskDailyLoss" type="number" step="0.01"></label>
-        <label>최대 하락 제한<input id="riskDrawdown" type="number" step="0.01"></label>
-        <label>손절선<input id="riskStopLoss" type="number" step="0.01"></label>
-        <label>익절선<input id="riskTakeProfit" type="number" step="0.01"></label>
-        <label>급변동 축소<input id="riskVolScale" type="number" step="0.01"></label>
+        <label>가장 큰 손실 제한<input id="riskDrawdown" type="number" step="0.01"></label>
+        <label>손실 나면 멈출 선<input id="riskStopLoss" type="number" step="0.01"></label>
+        <label>이익 나면 챙길 선<input id="riskTakeProfit" type="number" step="0.01"></label>
+        <label>많이 흔들릴 때 줄이기<input id="riskVolScale" type="number" step="0.01"></label>
       </div>
 
       <label class="checkline advanced-only">
         <input id="riskAllowShort" type="checkbox">
-        하락장 베팅 허용
+        내릴 때 수익 노리기 허용
       </label>
 
       <div class="compare-box">
-        <div class="mini-title">비교할 전략</div>
+        <div class="mini-title">비교할 매매 방법</div>
         <div id="compareStrategyList" class="strategy-checks"></div>
       </div>
 
       <div class="paper-actions">
-        <button class="outline" id="paperPlanBtn" type="button">페이퍼 주문 계산</button>
+        <button class="outline" id="paperPlanBtn" type="button">모의 주문 계산</button>
         <label class="checkline compact">
           <input id="saveLedgerInput" type="checkbox">
-          장부 저장
+          연습 기록 저장
         </label>
       </div>
     </section>
 
     <section class="panel results-panel">
       <div class="panel-head">
-        <h2>결과</h2>
+        <h2>결과 보기</h2>
         <div class="tabs" id="resultTabs">
-          <button type="button" data-tab="backtest" class="active">단일 결과</button>
-          <button type="button" data-tab="compare">전략 비교</button>
-          <button type="button" data-tab="auto">자동운용</button>
-          <button type="button" data-tab="paper">페이퍼</button>
-          <button type="button" data-tab="reports">리포트</button>
+          <button type="button" data-tab="backtest" class="active">한 방법 결과</button>
+          <button type="button" data-tab="compare">방법 비교</button>
+          <button type="button" data-tab="auto">자동 연습</button>
+          <button type="button" data-tab="paper">모의 주문</button>
+          <button type="button" data-tab="reports">저장 기록</button>
         </div>
       </div>
 
@@ -189,12 +189,12 @@
           <table>
             <thead>
               <tr>
-                <th>시간</th>
+                <th>한국 시간</th>
                 <th>종목</th>
-                <th>방향</th>
-                <th>수량</th>
+                <th>한 일</th>
+                <th>개수</th>
                 <th>가격</th>
-                <th>수수료</th>
+                <th>거래 비용</th>
               </tr>
             </thead>
             <tbody id="tradesBody"></tbody>
@@ -210,13 +210,13 @@
             <thead>
               <tr>
                 <th>순위</th>
-                <th>전략</th>
-                <th>안정 점수</th>
-                <th>수익</th>
-                <th>가장 큰 하락</th>
-                <th>흔들림 등급</th>
-                <th>거래 수</th>
-                <th>메모</th>
+                <th>매매 방법</th>
+                <th>추천 점수</th>
+                <th>번 돈 비율</th>
+                <th>가장 많이 빠진 때</th>
+                <th>위험 느낌</th>
+                <th>주문 횟수</th>
+                <th>쉬운 설명</th>
               </tr>
             </thead>
             <tbody id="compareBody"></tbody>
@@ -230,8 +230,8 @@
             <thead>
               <tr>
                 <th>종목</th>
-                <th>방향</th>
-                <th>수량</th>
+                <th>한 일</th>
+                <th>개수</th>
                 <th>가격</th>
                 <th>금액</th>
               </tr>
@@ -244,14 +244,14 @@
       <div class="tab-panel" id="tab-auto">
         <div class="auto-control-bar">
           <div class="auto-status-card" id="autoStatusCard">
-            <span>자동운용 상태</span>
+            <span>자동 연습 상태</span>
             <strong>대기 중</strong>
-            <small>실거래 없이 페이퍼로만 기록합니다.</small>
+            <small>실제 돈 없이 연습 기록만 남깁니다.</small>
           </div>
-          <label>반복 주기(초)<input id="autoIntervalInput" type="number" min="5" step="5" value="30"></label>
-          <label>고를 종목 수<input id="autoTopKInput" type="number" min="1" step="1" value="3"></label>
-          <button class="outline" id="autoTickBtn" type="button">지금 한 번 분석</button>
-          <button class="outline" id="autoResetBtn" type="button">페이퍼 초기화</button>
+          <label>몇 초마다 확인<input id="autoIntervalInput" type="number" min="5" step="5" value="30"></label>
+          <label>한 번에 고를 종목 수<input id="autoTopKInput" type="number" min="1" step="1" value="3"></label>
+          <button class="outline" id="autoTickBtn" type="button">지금 확인</button>
+          <button class="outline" id="autoResetBtn" type="button">연습 기록 비우기</button>
         </div>
 
         <div class="asset-card-grid" id="autoAssetCards"></div>
@@ -262,12 +262,12 @@
               <tr>
                 <th>순위</th>
                 <th>종목</th>
-                <th>점수</th>
-                <th>목표 비중</th>
+                <th>관심 점수</th>
+                <th>살 비율</th>
                 <th>가격</th>
-                <th>최근 흐름</th>
-                <th>흔들림</th>
-                <th>판단 이유</th>
+                <th>최근 분위기</th>
+                <th>위험</th>
+                <th>왜 골랐나</th>
               </tr>
             </thead>
             <tbody id="autoCandidatesBody"></tbody>
@@ -278,10 +278,10 @@
           <table>
             <thead>
               <tr>
-                <th>시간</th>
+                <th>한국 시간</th>
                 <th>종목</th>
-                <th>방향</th>
-                <th>수량</th>
+                <th>한 일</th>
+                <th>개수</th>
                 <th>가격</th>
                 <th>금액</th>
               </tr>
@@ -296,11 +296,11 @@
           <table>
             <thead>
               <tr>
-                <th>파일</th>
-                <th>전략</th>
-                <th>마지막 금액</th>
-                <th>수익</th>
-                <th>가장 큰 하락</th>
+                <th>저장 파일</th>
+                <th>매매 방법</th>
+                <th>마지막 돈</th>
+                <th>번 돈 비율</th>
+                <th>가장 많이 빠진 때</th>
               </tr>
             </thead>
             <tbody id="reportsBody"></tbody>
