@@ -19,19 +19,20 @@ class DataSource(Protocol):
 @dataclass
 class SyntheticDataSource:
     rows: int = 400
-    start: datetime = datetime(2022, 1, 1, tzinfo=UTC)
+    start: datetime | None = None
     seed: int = 42
     interval_days: int = 1
 
     def fetch(self, symbols: list[str]) -> list[Bar]:
         bars: list[Bar] = []
+        start = self.start or self.recent_start()
         for idx, symbol in enumerate(symbols):
             rng = random.Random(self.seed + idx * 1_000)
             price = 100.0 + idx * 15.0
             drift = 0.0004 + idx * 0.0001
             volatility = 0.018 + idx * 0.003
             for row in range(self.rows):
-                timestamp = self.start + timedelta(days=row * self.interval_days)
+                timestamp = start + timedelta(days=row * self.interval_days)
                 cycle = math.sin(row / 31.0 + idx) * 0.006
                 shock = rng.gauss(drift + cycle, volatility)
                 open_price = price
@@ -52,6 +53,10 @@ class SyntheticDataSource:
                 )
                 price = close
         return sorted(bars, key=lambda bar: (bar.timestamp, bar.symbol))
+
+    def recent_start(self) -> datetime:
+        end = datetime.now(tz=UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+        return end - timedelta(days=max(0, self.rows - 1) * self.interval_days)
 
 
 @dataclass

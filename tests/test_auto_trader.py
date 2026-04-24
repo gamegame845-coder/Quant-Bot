@@ -1,4 +1,5 @@
 import unittest
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from quantbot.auto_trader import (
@@ -18,6 +19,11 @@ class AutoTraderTests(unittest.TestCase):
         self.assertEqual(len(candidates), 3)
         self.assertGreaterEqual(candidates[0].score, candidates[-1].score)
         self.assertGreater(candidates[0].price, 0)
+
+    def test_synthetic_data_ends_near_today_by_default(self):
+        bars = SyntheticDataSource(rows=5).fetch(["BTC/USDT"])
+        latest = max(bar.timestamp for bar in bars)
+        self.assertGreaterEqual(latest, datetime.now(tz=UTC) - timedelta(days=2))
 
     def test_paper_auto_run_once_creates_status(self):
         state_path = Path("reports/test_auto_state.json")
