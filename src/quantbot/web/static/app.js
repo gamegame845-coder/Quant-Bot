@@ -38,12 +38,16 @@ const elements = {
   csvPath: $("#csvPathInput"),
   paramGrid: $("#paramGrid"),
   metrics: $("#metricsGrid"),
+  overview: $("#resultOverview"),
   trades: $("#tradesBody"),
   paper: $("#paperBody"),
   reports: $("#reportsBody"),
   compareBody: $("#compareBody"),
   compareSummary: $("#compareSummary"),
   compareList: $("#compareStrategyList"),
+  compareBasis: $("#compareBasisText"),
+  compareAll: $("#compareAllBtn"),
+  compareDefault: $("#compareDefaultBtn"),
   strategyHelp: $("#strategyHelp"),
   resultGuide: $("#resultGuide"),
   canvas: $("#equityCanvas"),
@@ -89,6 +93,9 @@ function wireEvents() {
   });
   elements.run.addEventListener("click", runBacktest);
   elements.compare.addEventListener("click", runCompare);
+  elements.compareAll.addEventListener("click", selectAllCompareStrategies);
+  elements.compareDefault.addEventListener("click", selectDefaultCompareStrategies);
+  elements.compareList.addEventListener("change", updateCompareSelectionNote);
   elements.autoStart.addEventListener("click", startAutoTrading);
   elements.autoStop.addEventListener("click", stopAutoTrading);
   elements.autoTick.addEventListener("click", tickAutoTrading);
@@ -96,6 +103,7 @@ function wireEvents() {
   elements.paperPlan.addEventListener("click", runPaperPlan);
   elements.strategy.addEventListener("change", renderParams);
   elements.config.addEventListener("change", syncConfigMode);
+  elements.symbols.addEventListener("input", updateCompareSelectionNote);
 
   $("#marketPreset").addEventListener("click", (event) => {
     const button = event.target.closest("button[data-preset]");
@@ -104,6 +112,7 @@ function wireEvents() {
     app.preset = button.dataset.preset;
     const symbols = app.bootstrap?.presets?.[app.preset] || [];
     elements.symbols.value = symbols.join(", ");
+    updateCompareSelectionNote();
   });
 
   $("#sourceSelect").addEventListener("click", (event) => {
@@ -177,6 +186,7 @@ function renderCompareChoices() {
     `;
     elements.compareList.append(label);
   }
+  updateCompareSelectionNote();
 }
 
 function renderParams() {
@@ -243,6 +253,26 @@ function checkCompareStrategies(names) {
   $$("#compareStrategyList input").forEach((input) => {
     input.checked = selected.has(input.value);
   });
+  updateCompareSelectionNote();
+}
+
+function selectAllCompareStrategies() {
+  checkCompareStrategies((app.bootstrap?.strategies || []).map((strategy) => strategy.name));
+  showToast("모든 매매 방법을 비교 대상으로 선택했습니다");
+}
+
+function selectDefaultCompareStrategies() {
+  checkCompareStrategies(app.bootstrap?.defaultCompareStrategies || []);
+  showToast("추천 매매 방법만 선택했습니다");
+}
+
+function updateCompareSelectionNote() {
+  if (!elements.compareBasis) return;
+  const checked = $$("#compareStrategyList input:checked").length;
+  const total = $$("#compareStrategyList input").length;
+  const fallback = app.bootstrap?.defaultCompareStrategies?.length || 0;
+  const selectedText = checked ? `${checked}/${total}개 선택됨` : `체크 없음: 추천 ${fallback}개로 비교`;
+  elements.compareBasis.textContent = `${selectedText} · ${selectedSymbolSummary()} 전체를 한 바구니처럼 같은 기간과 시작 돈으로 비교합니다.`;
 }
 
 function renderRiskDefaults() {
@@ -285,15 +315,16 @@ function renderReports(reports) {
 }
 
 function renderEmptyState() {
+  renderResultOverview();
   elements.resultGuide.innerHTML = `
     <div class="guide-card">
       <strong>처음이라면 여러 방법 비교부터</strong>
-      <span>위쪽의 추천 방법 비교를 누르면 같은 조건에서 여러 매매 방법을 비교합니다.</span>
+      <span>왼쪽에서 매매 방법을 고르고 과거 데이터 시험을 누르거나, 돈 지키기 설정에서 여러 방법을 비교해보세요.</span>
     </div>
   `;
   elements.metrics.innerHTML = `
     <div class="metric ghost-metric"><span>대기</span><strong>매매 방법을 시험하세요</strong></div>
-    <div class="metric ghost-metric"><span>비교</span><strong>여러 방법 비교 버튼</strong></div>
+    <div class="metric ghost-metric"><span>비교</span><strong>선택한 방법 비교</strong></div>
   `;
   elements.trades.innerHTML = `<tr><td colspan="6">아직 사고판 기록 없음</td></tr>`;
   elements.paper.innerHTML = `<tr><td colspan="5">모의 주문 없음</td></tr>`;
@@ -322,9 +353,10 @@ async function runBacktest() {
 
 async function runCompare() {
   await withBusy(elements.compare, "비교 중", async () => {
-    setStatus("여러 매매 방법 비교 중");
+    const strategies = selectedCompareStrategies();
+    setStatus(`${strategies.length}개 매매 방법 비교 중`);
     const payload = buildPayload();
-    payload.compareStrategies = selectedCompareStrategies();
+    payload.compareStrategies = strategies;
     const data = await request("/api/compare", {
       method: "POST",
       body: JSON.stringify(payload),
@@ -545,6 +577,16 @@ function selectedCompareStrategies() {
   return checked.length ? checked : app.bootstrap.defaultCompareStrategies;
 }
 
+function selectedSymbolSummary() {
+  const symbols = String(elements.symbols.value || "")
+    .split(/[,\n]/)
+    .map((symbol) => symbol.trim())
+    .filter(Boolean);
+  if (!symbols.length) return "선택한 종목";
+  const shown = symbols.slice(0, 4).join(", ");
+  return symbols.length > 4 ? `${shown} 외 ${symbols.length - 4}개` : shown;
+}
+
 function renderBacktest(result) {
   const metrics = result.metrics || {};
   const rows = [
@@ -557,6 +599,7 @@ function renderBacktest(result) {
     ["사고판 총액", formatMoney(metrics.turnover)],
     ["돈 지키기 장치", result.riskReason || "정상"],
   ];
+  renderResultOverview(result);
   elements.metrics.innerHTML = "";
   for (const [label, value, score] of rows) {
     const metric = document.createElement("div");
@@ -569,6 +612,33 @@ function renderBacktest(result) {
   drawEquity(app.equityCurve);
   renderTrades(result.trades || []);
   switchTab("backtest");
+}
+
+function renderResultOverview(result = null) {
+  const start = Number(result?.initialCapital || $("#capitalInput").value || 0);
+  const final = Number(result?.finalEquity || start || 0);
+  const metrics = result?.metrics || {};
+  const totalReturn = Number(metrics.total_return || 0);
+  const profit = final - start;
+  const tradeCount = Number(result?.tradeCount || 0);
+  const rows = [
+    ["현재 돈", formatMoney(final), "처음 돈에서 지금까지 남은 금액"],
+    ["번 돈 비율", result ? formatPct(totalReturn) : "-", "수익률을 한눈에 보는 값", totalReturn],
+    ["수익/손실 금액", result ? formatMoney(profit) : "-", "처음 돈과 현재 돈의 차이", profit],
+    ["사고판 횟수", result ? formatInteger(tradeCount) : "-", "기록된 주문 수"],
+  ];
+  elements.overview.innerHTML = rows
+    .map(([label, value, help, score]) => {
+      const scoreClass = score === undefined ? "" : classFor(score);
+      return `
+        <div class="overview-card">
+          <span>${label}</span>
+          <strong class="${scoreClass}">${value}</strong>
+          <small>${help}</small>
+        </div>
+      `;
+    })
+    .join("");
 }
 
 function renderResultGuide(result) {
@@ -611,7 +681,7 @@ function renderCompare(data) {
     elements.resultGuide.innerHTML = `
       <div class="guide-card good">
         <strong>${escapeHtml(leader.label || leader.strategy)} 방법이 균형 후보입니다</strong>
-        <span>추천 점수는 번 돈, 크게 빠진 정도, 안정감, 주문 횟수를 함께 본 값입니다.</span>
+        <span>${app.compareRows.length}개 방법을 ${escapeHtml(selectedSymbolSummary())} 종목 묶음에 같은 시작 돈, 기간, 거래 비용으로 돌린 결과입니다. 종목별 단독 결과가 아니라 전체 종목을 함께 운용했을 때의 비교입니다.</span>
       </div>
     `;
   }
@@ -817,13 +887,23 @@ function roundedRect(ctx, x, y, width, height, radius, color) {
 }
 
 async function request(url, options = {}) {
-  const response = await fetch(url, {
-    headers: { "Content-Type": "application/json" },
-    ...options,
-  });
-  const data = await response.json();
+  let response;
+  try {
+    response = await fetch(url, {
+      headers: { "Content-Type": "application/json" },
+      ...options,
+    });
+  } catch (error) {
+    throw new Error("대시보드 서버에 연결하지 못했습니다. 서버가 켜져 있는지 확인해주세요.");
+  }
+  let data = {};
+  try {
+    data = await response.json();
+  } catch (error) {
+    throw new Error("서버 응답을 읽지 못했습니다. 새로고침 후 다시 시도해주세요.");
+  }
   if (!response.ok) {
-    throw new Error(data.message || data.error || "요청 실패");
+    throw new Error(data.message || data.error || "요청을 처리하지 못했습니다.");
   }
   return data;
 }
@@ -835,8 +915,11 @@ async function withBusy(button, text, work) {
   try {
     await work();
   } catch (error) {
-    showToast(error.message, true);
-    setStatus("오류");
+    const message = friendlyErrorMessage(error);
+    showToast(message, true);
+    setStatus(`문제 발생: ${message}`);
+    renderErrorGuide(message);
+    console.error(error);
   } finally {
     button.disabled = false;
     button.textContent = original;
@@ -880,6 +963,7 @@ function syncConfigMode() {
 
 function setStatus(text) {
   elements.status.textContent = text;
+  elements.status.title = text;
 }
 
 function showToast(message, isError = false) {
@@ -888,6 +972,30 @@ function showToast(message, isError = false) {
   elements.toast.classList.remove("hidden");
   clearTimeout(showToast.timer);
   showToast.timer = setTimeout(() => elements.toast.classList.add("hidden"), 3200);
+}
+
+function renderErrorGuide(message) {
+  if (!elements.resultGuide) return;
+  elements.resultGuide.innerHTML = `
+    <div class="guide-card warn">
+      <strong>처리하지 못했습니다</strong>
+      <span>${escapeHtml(message)}</span>
+    </div>
+  `;
+}
+
+function friendlyErrorMessage(error) {
+  const raw = String(error?.message || error || "알 수 없는 문제가 발생했습니다.");
+  if (raw.includes("Failed to fetch") || raw.includes("NetworkError")) {
+    return "대시보드 서버에 연결하지 못했습니다. 서버를 다시 켠 뒤 새로고침해주세요.";
+  }
+  if (raw.includes("At least one") || raw.includes("하나 이상")) {
+    return "살펴볼 종목이나 비교할 매매 방법을 하나 이상 선택해주세요.";
+  }
+  if (raw.includes("CSV")) {
+    return "내 파일을 쓰려면 가격 파일 위치를 입력해주세요.";
+  }
+  return raw;
 }
 
 function friendlyParam(name) {
@@ -970,7 +1078,13 @@ window.addEventListener("resize", () => {
   if (app.activeTab === "compare") drawCompare(app.compareRows);
 });
 
-init().catch((error) => showToast(error.message, true));
+init().catch((error) => {
+  const message = friendlyErrorMessage(error);
+  showToast(message, true);
+  setStatus(`시작 문제: ${message}`);
+  renderErrorGuide(message);
+  console.error(error);
+});
 
 setInterval(() => {
   if (document.visibilityState === "visible") {

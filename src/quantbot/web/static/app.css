@@ -183,7 +183,7 @@ h2 {
 
 .starter-actions {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto auto;
   gap: 8px;
   align-items: center;
 }
@@ -239,6 +239,12 @@ h2 {
   display: grid;
   gap: 6px;
   margin-bottom: 12px;
+}
+
+.panel-actions {
+  display: grid;
+  gap: 8px;
+  margin-top: 4px;
 }
 
 label,
@@ -466,6 +472,31 @@ button:disabled {
   background: #fbfcfe;
 }
 
+.compare-box-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(180px, auto);
+  gap: 10px;
+  align-items: center;
+}
+
+.compare-box-head small {
+  display: block;
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.compare-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.compare-actions .secondary {
+  grid-column: 1 / -1;
+}
+
 .strategy-checks {
   display: grid;
   grid-template-columns: 1fr;
@@ -532,6 +563,36 @@ button:disabled {
 .tab-panel.active {
   display: block;
   animation: fadeIn 220ms ease both;
+}
+
+.result-overview {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(130px, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.overview-card {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 12px;
+  background: linear-gradient(180deg, #ffffff, #fbfcff);
+  box-shadow: var(--soft-shadow);
+}
+
+.overview-card span,
+.overview-card small {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.overview-card strong {
+  display: block;
+  margin: 5px 0 4px;
+  color: #172033;
+  font-size: 22px;
+  line-height: 1.1;
 }
 
 .metrics,
@@ -613,6 +674,30 @@ button:disabled {
   line-height: 1.45;
 }
 
+.table-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 16px 0 8px;
+}
+
+.table-title strong,
+.table-title span {
+  display: block;
+}
+
+.table-title strong {
+  color: #172033;
+  font-size: 14px;
+}
+
+.table-title span {
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
 .ghost-metric {
   background: #fbfcfe;
 }
@@ -646,7 +731,7 @@ button:disabled {
 .table-wrap {
   width: 100%;
   max-height: 330px;
-  margin-top: 14px;
+  margin-top: 10px;
   overflow: auto;
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -659,10 +744,20 @@ button:disabled {
 
 .auto-control-bar {
   display: grid;
-  grid-template-columns: minmax(220px, 1.4fr) 150px 130px auto auto;
+  grid-template-columns: minmax(220px, 1.2fr) 140px 150px minmax(220px, 1fr);
   gap: 10px;
   align-items: end;
   margin-bottom: 14px;
+}
+
+.auto-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.auto-actions button {
+  min-width: 0;
 }
 
 .auto-status-card {
@@ -845,6 +940,7 @@ table {
 .panel,
 .starter-step,
 .starter-actions,
+.overview-card,
 .metric,
 .summary-card,
 .guide-card,
@@ -943,12 +1039,14 @@ select,
   box-shadow: 0 6px 14px rgba(37, 99, 235, 0.13);
 }
 
+.overview-card,
 .metric,
 .summary-card,
 .asset-card {
   transition: transform 160ms ease, border-color 160ms ease, box-shadow 160ms ease;
 }
 
+.overview-card:hover,
 .metric:hover,
 .summary-card:hover,
 .asset-card:hover {
@@ -1017,6 +1115,8 @@ tbody tr:hover {
   font-weight: 800;
 }
 
+.overview-card span,
+.overview-card small,
 .metric span,
 .summary-card span,
 .auto-status-card span,
@@ -1026,6 +1126,7 @@ tbody tr:hover {
   color: #667085;
 }
 
+.overview-card strong,
 .metric strong,
 .summary-card strong,
 .auto-status-card strong,
@@ -1118,12 +1219,18 @@ tbody tr:hover {
   .split,
   .param-grid,
   .risk-grid,
+  .result-overview,
   .metrics,
   .compare-summary {
     grid-template-columns: 1fr;
   }
 
   .starter-actions {
+    grid-template-columns: 1fr;
+  }
+
+  .compare-box-head,
+  .auto-actions {
     grid-template-columns: 1fr;
   }
 
