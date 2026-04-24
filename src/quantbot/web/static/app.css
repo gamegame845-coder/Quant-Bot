@@ -451,8 +451,22 @@ button:disabled {
 
 .risk-grid label {
   display: grid;
-  gap: 5px;
+  gap: 6px;
+  min-width: 0;
+  color: #263348;
+}
+
+.risk-grid label > span {
+  min-width: 0;
+  line-height: 1.35;
+}
+
+.risk-grid label small {
   color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.35;
+  white-space: normal;
 }
 
 .risk-meter {
@@ -506,8 +520,9 @@ button:disabled {
 }
 
 .checkline {
-  display: flex;
-  align-items: center;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
   gap: 8px;
   min-height: 32px;
   color: #374151;
@@ -516,6 +531,20 @@ button:disabled {
 .checkline input {
   width: 16px;
   min-height: 16px;
+  margin-top: 2px;
+}
+
+.checkline span {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.checkline small {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.35;
 }
 
 .compact {

@@ -104,12 +104,12 @@
 
       <div class="split">
         <div class="field">
-          <label for="capitalInput">연습 시작 돈</label>
+          <label for="capitalInput">처음 굴려볼 돈</label>
           <div class="input-with-unit">
             <input id="capitalInput" type="number" min="100" step="100" value="1000">
             <span>USD</span>
           </div>
-          <small class="field-help">예: 1000 = 1,000달러로 시작</small>
+          <small class="field-help">이 금액 안에서만 사고판다고 가정합니다.</small>
         </div>
         <div class="field">
           <label for="rowsInput">살펴볼 기간</label>
@@ -123,12 +123,20 @@
 
       <div class="split advanced-only">
         <div class="field">
-          <label for="feeInput">거래 비용</label>
-          <input id="feeInput" type="number" min="0" step="1" value="10">
+          <label for="feeInput">사고팔 때 수수료</label>
+          <div class="input-with-unit">
+            <input id="feeInput" type="number" min="0" step="1" value="10">
+            <span>0.01%</span>
+          </div>
+          <small class="field-help">10 = 주문 금액의 0.10%가 비용으로 빠진다고 가정합니다.</small>
         </div>
         <div class="field">
-          <label for="slippageInput">주문 가격 여유</label>
-          <input id="slippageInput" type="number" min="0" step="1" value="5">
+          <label for="slippageInput">주문 가격 밀림</label>
+          <div class="input-with-unit">
+            <input id="slippageInput" type="number" min="0" step="1" value="5">
+            <span>0.01%</span>
+          </div>
+          <small class="field-help">5 = 실제 주문 가격이 0.05% 불리해질 수 있다고 봅니다.</small>
         </div>
       </div>
 
@@ -157,19 +165,19 @@
       </div>
 
       <div class="risk-grid advanced-only">
-        <label>한 종목 최대 비율<input id="riskMaxPosition" type="number" step="0.01"></label>
-        <label>전체 투자 비율<input id="riskMaxGross" type="number" step="0.01"></label>
-        <label>남겨둘 현금<input id="riskMinCash" type="number" step="0.01"></label>
-        <label>하루 손실 제한<input id="riskDailyLoss" type="number" step="0.01"></label>
-        <label>가장 큰 손실 제한<input id="riskDrawdown" type="number" step="0.01"></label>
-        <label>손실 나면 멈출 선<input id="riskStopLoss" type="number" step="0.01"></label>
-        <label>이익 나면 챙길 선<input id="riskTakeProfit" type="number" step="0.01"></label>
-        <label>많이 흔들릴 때 줄이기<input id="riskVolScale" type="number" step="0.01"></label>
+        <label><span>한 종목에 넣을 최대 비율</span><input id="riskMaxPosition" type="number" step="0.01"><small>0.25 = 전체 돈의 최대 25%까지만 한 종목에 투자</small></label>
+        <label><span>총 얼마까지 투자할지</span><input id="riskMaxGross" type="number" step="0.01"><small>0.80 = 전체 돈의 최대 80%만 투자하고 나머지는 현금</small></label>
+        <label><span>항상 남길 현금 비율</span><input id="riskMinCash" type="number" step="0.01"><small>0.20 = 전체 돈의 최소 20%는 주문하지 않고 보관</small></label>
+        <label><span>하루에 잃어도 되는 최대 비율</span><input id="riskDailyLoss" type="number" step="0.01"><small>0.02 = 하루 손실이 2%를 넘으면 새 주문 중단</small></label>
+        <label><span>전체 기간 중 허용할 최대 손실</span><input id="riskDrawdown" type="number" step="0.01"><small>0.10 = 최고점보다 10% 빠지면 방어 모드</small></label>
+        <label><span>종목별 손절 기준</span><input id="riskStopLoss" type="number" step="0.01"><small>0.05 = 산 가격보다 5% 빠지면 손실을 끊기</small></label>
+        <label><span>종목별 익절 기준</span><input id="riskTakeProfit" type="number" step="0.01"><small>0.15 = 산 가격보다 15% 오르면 이익 챙기기</small></label>
+        <label><span>크게 흔들리면 투자 줄이기</span><input id="riskVolScale" type="number" step="0.01"><small>0.50 = 위험해 보이면 살 비율을 절반으로 줄임</small></label>
       </div>
 
       <label class="checkline advanced-only">
         <input id="riskAllowShort" type="checkbox">
-        내릴 때 수익 노리기 허용
+        <span>가격 하락에 베팅하는 주문 허용<small>처음에는 꺼두는 편이 안전합니다.</small></span>
       </label>
 
       <div class="compare-box">
