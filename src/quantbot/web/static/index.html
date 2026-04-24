@@ -8,12 +8,16 @@
 </head>
 <body>
   <header class="topbar">
-    <div>
-      <h1>Quantbot Dashboard</h1>
-      <p id="statusLine">엔진 대기 중</p>
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true"></div>
+      <div>
+        <h1>Quantbot</h1>
+        <p id="statusLine">대시보드 준비 중</p>
+      </div>
     </div>
     <div class="top-actions">
       <button class="ghost" id="refreshBtn" type="button">새로고침</button>
+      <button class="secondary" id="compareBtn" type="button">전략 비교</button>
       <button class="primary" id="runBtn" type="button">백테스트 실행</button>
     </div>
   </header>
@@ -29,7 +33,7 @@
 
       <div class="field">
         <label>시장</label>
-        <div class="segmented" id="marketPreset">
+        <div class="segmented two" id="marketPreset">
           <button type="button" data-preset="crypto" class="active">코인</button>
           <button type="button" data-preset="equity">주식/ETF</button>
         </div>
@@ -37,7 +41,7 @@
 
       <div class="field">
         <label>데이터</label>
-        <div class="segmented" id="sourceSelect">
+        <div class="segmented four" id="sourceSelect">
           <button type="button" data-source="synthetic" class="active">샘플</button>
           <button type="button" data-source="yahoo">Yahoo</button>
           <button type="button" data-source="ccxt">CCXT</button>
@@ -56,7 +60,7 @@
       </div>
 
       <div class="field">
-        <label for="strategySelect">전략</label>
+        <label for="strategySelect">단일 전략</label>
         <select id="strategySelect"></select>
       </div>
 
@@ -64,11 +68,11 @@
 
       <div class="split">
         <div class="field">
-          <label for="capitalInput">초기 자본</label>
+          <label for="capitalInput">시작 금액</label>
           <input id="capitalInput" type="number" min="100" step="100" value="1000">
         </div>
         <div class="field">
-          <label for="rowsInput">캔들 수</label>
+          <label for="rowsInput">데이터 길이</label>
           <input id="rowsInput" type="number" min="60" step="10" value="500">
         </div>
       </div>
@@ -79,7 +83,7 @@
           <input id="feeInput" type="number" min="0" step="1" value="10">
         </div>
         <div class="field">
-          <label for="slippageInput">슬리피지 bps</label>
+          <label for="slippageInput">가격 밀림 bps</label>
           <input id="slippageInput" type="number" min="0" step="1" value="5">
         </div>
       </div>
@@ -87,25 +91,46 @@
 
     <section class="panel risk-panel">
       <div class="panel-head">
-        <h2>리스크</h2>
-        <span class="badge" id="riskBadge">실거래 차단</span>
+        <h2>안전장치</h2>
+        <span class="badge">실거래 잠금</span>
       </div>
+
+      <div class="risk-meter">
+        <div>
+          <span>목표</span>
+          <strong>수익은 크게, 흔들림은 작게</strong>
+        </div>
+        <div class="meter-bars" aria-hidden="true">
+          <span style="height: 58%"></span>
+          <span style="height: 82%"></span>
+          <span style="height: 46%"></span>
+          <span style="height: 70%"></span>
+        </div>
+      </div>
+
       <div class="risk-grid">
         <label>종목당 최대<input id="riskMaxPosition" type="number" step="0.01"></label>
-        <label>총 노출 최대<input id="riskMaxGross" type="number" step="0.01"></label>
-        <label>최소 현금<input id="riskMinCash" type="number" step="0.01"></label>
-        <label>하루 손실<input id="riskDailyLoss" type="number" step="0.01"></label>
-        <label>최대 낙폭<input id="riskDrawdown" type="number" step="0.01"></label>
-        <label>손절<input id="riskStopLoss" type="number" step="0.01"></label>
-        <label>익절<input id="riskTakeProfit" type="number" step="0.01"></label>
-        <label>고변동 축소<input id="riskVolScale" type="number" step="0.01"></label>
+        <label>전체 투자 최대<input id="riskMaxGross" type="number" step="0.01"></label>
+        <label>남겨둘 현금<input id="riskMinCash" type="number" step="0.01"></label>
+        <label>하루 손실 제한<input id="riskDailyLoss" type="number" step="0.01"></label>
+        <label>최대 하락 제한<input id="riskDrawdown" type="number" step="0.01"></label>
+        <label>손절선<input id="riskStopLoss" type="number" step="0.01"></label>
+        <label>익절선<input id="riskTakeProfit" type="number" step="0.01"></label>
+        <label>급변동 축소<input id="riskVolScale" type="number" step="0.01"></label>
       </div>
+
       <label class="checkline">
         <input id="riskAllowShort" type="checkbox">
-        공매도 전략 허용
+        하락장 베팅 허용
       </label>
+
+      <div class="compare-box">
+        <div class="mini-title">비교할 전략</div>
+        <div id="compareStrategyList" class="strategy-checks"></div>
+      </div>
+
       <div class="paper-actions">
-        <button class="secondary" id="paperPlanBtn" type="button">페이퍼 주문 계산</button>
+        <button class="outline" id="paperPlanBtn" type="button">페이퍼 주문 계산</button>
         <label class="checkline compact">
           <input id="saveLedgerInput" type="checkbox">
           장부 저장
@@ -117,7 +142,8 @@
       <div class="panel-head">
         <h2>결과</h2>
         <div class="tabs" id="resultTabs">
-          <button type="button" data-tab="backtest" class="active">백테스트</button>
+          <button type="button" data-tab="backtest" class="active">단일 결과</button>
+          <button type="button" data-tab="compare">전략 비교</button>
           <button type="button" data-tab="paper">페이퍼</button>
           <button type="button" data-tab="reports">리포트</button>
         </div>
@@ -139,6 +165,28 @@
               </tr>
             </thead>
             <tbody id="tradesBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="tab-panel" id="tab-compare">
+        <div class="compare-summary" id="compareSummary"></div>
+        <canvas id="compareCanvas" width="900" height="280"></canvas>
+        <div class="table-wrap compare-table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>순위</th>
+                <th>전략</th>
+                <th>안정 점수</th>
+                <th>수익</th>
+                <th>가장 큰 하락</th>
+                <th>흔들림 등급</th>
+                <th>거래 수</th>
+                <th>메모</th>
+              </tr>
+            </thead>
+            <tbody id="compareBody"></tbody>
           </table>
         </div>
       </div>
@@ -167,9 +215,9 @@
               <tr>
                 <th>파일</th>
                 <th>전략</th>
-                <th>최종 자산</th>
-                <th>수익률</th>
-                <th>최대 낙폭</th>
+                <th>마지막 금액</th>
+                <th>수익</th>
+                <th>가장 큰 하락</th>
               </tr>
             </thead>
             <tbody id="reportsBody"></tbody>

@@ -79,6 +79,14 @@ python -m quantbot paper-plan configs/paper_crypto.toml
 
 웹 대시보드는 기본적으로 `http://127.0.0.1:8765`에서 열립니다.
 
+대시보드에서 할 수 있는 일:
+
+- 단일 전략 백테스트 실행
+- 여러 전략을 한 번에 비교
+- 안정 점수, 수익, 가장 큰 하락, 거래 수 확인
+- 페이퍼 주문 계산
+- JSON/CSV/HTML 리포트 저장
+
 선택 의존성 설치 후 실제 시장 데이터 사용:
 
 ```powershell

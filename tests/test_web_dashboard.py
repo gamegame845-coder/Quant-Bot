@@ -1,7 +1,12 @@
 import unittest
 from pathlib import Path
 
-from quantbot.web.server import build_bootstrap_payload, run_dashboard_backtest, run_dashboard_paper_plan
+from quantbot.web.server import (
+    build_bootstrap_payload,
+    run_dashboard_backtest,
+    run_dashboard_compare,
+    run_dashboard_paper_plan,
+)
 
 
 class WebDashboardTests(unittest.TestCase):
@@ -39,6 +44,22 @@ class WebDashboardTests(unittest.TestCase):
         response = run_dashboard_paper_plan(payload, Path.cwd())
         self.assertIn("orders", response)
         self.assertFalse(response["saved"])
+
+    def test_dashboard_compare_ranks_multiple_strategies(self):
+        payload = {
+            "source": "synthetic",
+            "symbols": "BTC/USDT, ETH/USDT",
+            "strategy": "sma_crossover",
+            "strategyParams": {"fast": 5, "slow": 15, "weight": 0.8},
+            "compareStrategies": ["sma_crossover", "inverse_volatility", "rsi_mean_reversion"],
+            "initialCapital": 1000,
+            "rows": 100,
+        }
+        response = run_dashboard_compare(payload, Path.cwd())
+        self.assertGreaterEqual(len(response["rows"]), 2)
+        self.assertIn("leader", response)
+        self.assertGreaterEqual(response["rows"][0]["balanceScore"], response["rows"][-1]["balanceScore"])
+        self.assertIn("balanced", response["summary"])
 
 
 if __name__ == "__main__":

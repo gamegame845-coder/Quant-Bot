@@ -65,6 +65,9 @@ def create_handler(project_root: Path):
                 if parsed.path == "/api/backtest":
                     self._send_json(run_dashboard_backtest(payload, project_root))
                     return
+                if parsed.path == "/api/compare":
+                    self._send_json(run_dashboard_compare(payload, project_root))
+                    return
                 if parsed.path == "/api/paper-plan":
                     self._send_json(run_dashboard_paper_plan(payload, project_root))
                     return
@@ -134,6 +137,7 @@ def build_bootstrap_payload(project_root: Path) -> dict:
             "crypto": ["BTC/USDT", "ETH/USDT", "SOL/USDT"],
             "equity": ["SPY", "QQQ", "TLT", "GLD"],
         },
+        "defaultCompareStrategies": default_compare_strategies(),
         "configs": list_configs(project_root),
         "reports": list_reports(project_root),
     }
@@ -193,6 +197,44 @@ def run_dashboard_backtest(payload: dict, project_root: Path) -> dict:
     }
 
 
+def run_dashboard_compare(payload: dict, project_root: Path) -> dict:
+    base_config = payload_to_config(payload, project_root)
+    requested = payload.get("compareStrategies") or default_compare_strategies()
+    strategy_names = [str(name) for name in requested if str(name) in STRATEGIES and str(name) != "composite"]
+    if not strategy_names:
+        raise ValueError("At least one strategy is required for comparison")
+
+    rows = []
+    curves = {}
+    errors = []
+    for strategy_name in strategy_names:
+        config = clone_config_for_strategy(base_config, strategy_name)
+        try:
+            result = execute_backtest(config)
+        except Exception as exc:
+            errors.append({"strategy": strategy_name, "message": str(exc)})
+            continue
+        row = serialize_compare_result(result)
+        rows.append(row)
+        curves[strategy_name] = [
+            {
+                "timestamp": snapshot.timestamp.isoformat(),
+                "equity": snapshot.equity,
+            }
+            for snapshot in result.equity_curve
+        ]
+
+    rows.sort(key=lambda item: item["balanceScore"], reverse=True)
+    leader = rows[0] if rows else None
+    return {
+        "rows": rows,
+        "curves": curves,
+        "leader": leader,
+        "errors": errors,
+        "summary": build_compare_summary(rows),
+    }
+
+
 def run_dashboard_paper_plan(payload: dict, project_root: Path) -> dict:
     config = payload_to_config(payload, project_root)
     data_source = build_data_source(config)
@@ -242,6 +284,21 @@ def execute_backtest(config: BacktestConfig) -> BacktestResult:
         risk_manager=RiskManager(config.risk),
     )
     return backtester.run(bars, strategy)
+
+
+def clone_config_for_strategy(config: BacktestConfig, strategy_name: str) -> BacktestConfig:
+    return BacktestConfig(
+        source=config.source,
+        symbols=list(config.symbols),
+        strategy=strategy_name,
+        strategy_params=default_strategy_params(strategy_name),
+        initial_capital=config.initial_capital,
+        fee_bps=config.fee_bps,
+        slippage_bps=config.slippage_bps,
+        csv_path=config.csv_path,
+        rows=config.rows,
+        risk=config.risk,
+    )
 
 
 def payload_to_config(payload: dict, project_root: Path) -> BacktestConfig:
@@ -348,6 +405,115 @@ def serialize_result(result: BacktestResult) -> dict:
         ],
         "tradeCount": len(result.trades),
     }
+
+
+def serialize_compare_result(result: BacktestResult) -> dict:
+    metrics = result.metrics
+    total_return = metrics.get("total_return", 0.0)
+    max_drawdown = metrics.get("max_drawdown", 0.0)
+    sharpe = metrics.get("sharpe", 0.0)
+    trade_count = int(metrics.get("trade_count", 0))
+    balance_score = strategy_balance_score(total_return, max_drawdown, sharpe, trade_count)
+    return {
+        "strategy": result.strategy_name,
+        "label": friendly_strategy_name(result.strategy_name),
+        "finalEquity": result.final_equity,
+        "totalReturn": total_return,
+        "maxDrop": max_drawdown,
+        "sharpe": sharpe,
+        "tradeCount": trade_count,
+        "feesPaid": metrics.get("fees_paid", 0.0),
+        "turnover": metrics.get("turnover", 0.0),
+        "balanceScore": balance_score,
+        "riskLevel": risk_level(max_drawdown),
+        "riskReason": result.risk_reason,
+        "plainSummary": plain_strategy_summary(result.strategy_name),
+    }
+
+
+def strategy_balance_score(total_return: float, max_drawdown: float, sharpe: float, trade_count: int) -> float:
+    raw = 50.0 + (total_return * 120.0) - (max_drawdown * 170.0) + (sharpe * 8.0)
+    if trade_count > 500:
+        raw -= min(12.0, (trade_count - 500) / 100.0)
+    return max(0.0, min(100.0, raw))
+
+
+def risk_level(max_drawdown: float) -> str:
+    if max_drawdown < 0.05:
+        return "낮음"
+    if max_drawdown < 0.12:
+        return "보통"
+    return "높음"
+
+
+def build_compare_summary(rows: list[dict]) -> dict:
+    if not rows:
+        return {
+            "bestReturn": None,
+            "lowestRisk": None,
+            "balanced": None,
+        }
+    return {
+        "bestReturn": max(rows, key=lambda item: item["totalReturn"]),
+        "lowestRisk": min(rows, key=lambda item: item["maxDrop"]),
+        "balanced": max(rows, key=lambda item: item["balanceScore"]),
+    }
+
+
+def default_compare_strategies() -> list[str]:
+    return [
+        "sma_crossover",
+        "momentum_rotation",
+        "inverse_volatility",
+        "rsi_mean_reversion",
+        "bollinger_mean_reversion",
+        "volatility_breakout",
+        "trend_following",
+        "vol_scaled_momentum",
+    ]
+
+
+def default_strategy_params(name: str) -> dict:
+    params = {}
+    for item in strategy_param_schema(name):
+        params[item["name"]] = item["value"]
+    return params
+
+
+def friendly_strategy_name(name: str) -> str:
+    names = {
+        "buy_and_hold": "그냥 보유",
+        "sma_crossover": "이동평균 추세",
+        "ema_crossover": "빠른 추세",
+        "macd_trend": "추세 확인",
+        "donchian_breakout": "박스 돌파",
+        "volatility_breakout": "변동성 돌파",
+        "trend_following": "큰 흐름 추종",
+        "momentum_rotation": "강한 종목 갈아타기",
+        "vol_scaled_momentum": "위험 조절 모멘텀",
+        "rsi_mean_reversion": "RSI 저점 매수",
+        "bollinger_mean_reversion": "밴드 되돌림",
+        "zscore_mean_reversion": "평균 회귀",
+        "pairs_trading": "짝꿍 종목 균형",
+        "grid_trading": "구간 매매",
+        "equal_weight_rebalance": "같은 비중 나누기",
+        "inverse_volatility": "덜 흔들리는 쪽 더 담기",
+    }
+    return names.get(name, name)
+
+
+def plain_strategy_summary(name: str) -> str:
+    summaries = {
+        "sma_crossover": "가격 흐름이 좋아질 때만 따라붙는 기본 추세 전략",
+        "momentum_rotation": "최근 강했던 종목을 골라 갈아타는 전략",
+        "inverse_volatility": "덜 흔들린 종목에 더 많은 비중을 주는 안정형 전략",
+        "rsi_mean_reversion": "많이 빠졌다고 보이는 구간에서 되돌림을 노리는 전략",
+        "bollinger_mean_reversion": "평소 범위 밖으로 밀렸을 때 제자리 복귀를 노리는 전략",
+        "volatility_breakout": "큰 움직임이 시작될 때 따라붙는 공격형 전략",
+        "trend_following": "큰 흐름이 위쪽일 때만 참여하는 느긋한 전략",
+        "vol_scaled_momentum": "강한 종목을 사되 흔들림이 커지면 비중을 줄이는 전략",
+    }
+    return summaries.get(name, "정해진 규칙으로 사고파는 자동 전략")
 
 
 def strategy_param_schema(name: str) -> list[dict]:

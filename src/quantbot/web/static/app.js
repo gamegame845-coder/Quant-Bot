@@ -4,6 +4,7 @@ const app = {
   preset: "crypto",
   activeTab: "backtest",
   equityCurve: [],
+  compareRows: [],
 };
 
 const $ = (selector) => document.querySelector(selector);
@@ -12,6 +13,7 @@ const $$ = (selector) => Array.from(document.querySelectorAll(selector));
 const elements = {
   status: $("#statusLine"),
   run: $("#runBtn"),
+  compare: $("#compareBtn"),
   refresh: $("#refreshBtn"),
   paperPlan: $("#paperPlanBtn"),
   saveLedger: $("#saveLedgerInput"),
@@ -24,7 +26,11 @@ const elements = {
   trades: $("#tradesBody"),
   paper: $("#paperBody"),
   reports: $("#reportsBody"),
+  compareBody: $("#compareBody"),
+  compareSummary: $("#compareSummary"),
+  compareList: $("#compareStrategyList"),
   canvas: $("#equityCanvas"),
+  compareCanvas: $("#compareCanvas"),
   toast: $("#toast"),
 };
 
@@ -39,6 +45,18 @@ const riskMap = {
   high_volatility_scale: "#riskVolScale",
 };
 
+const metricLabels = {
+  total_return: "수익",
+  annualized_return: "연 수익",
+  sharpe: "효율 점수",
+  sortino: "하락 방어",
+  calmar: "하락 대비 수익",
+  max_drawdown: "가장 큰 하락",
+  trade_count: "거래 수",
+  fees_paid: "수수료",
+  turnover: "총 거래액",
+};
+
 async function init() {
   wireEvents();
   await loadBootstrap();
@@ -47,6 +65,7 @@ async function init() {
 function wireEvents() {
   elements.refresh.addEventListener("click", loadBootstrap);
   elements.run.addEventListener("click", runBacktest);
+  elements.compare.addEventListener("click", runCompare);
   elements.paperPlan.addEventListener("click", runPaperPlan);
   elements.strategy.addEventListener("change", renderParams);
   elements.config.addEventListener("change", syncConfigMode);
@@ -75,6 +94,8 @@ function wireEvents() {
     app.activeTab = button.dataset.tab;
     $$(".tab-panel").forEach((panel) => panel.classList.remove("active"));
     $(`#tab-${app.activeTab}`).classList.add("active");
+    if (app.activeTab === "backtest") drawEquity(app.equityCurve);
+    if (app.activeTab === "compare") drawCompare(app.compareRows);
   });
 }
 
@@ -83,10 +104,11 @@ async function loadBootstrap() {
   const data = await request("/api/bootstrap");
   app.bootstrap = data;
   renderStrategies();
+  renderCompareChoices();
   renderRiskDefaults();
   renderConfigs();
   renderReports(data.reports || []);
-  drawEquity([]);
+  renderEmptyState();
   setStatus("대기 중");
 }
 
@@ -102,12 +124,26 @@ function renderStrategies() {
   renderParams();
 }
 
+function renderCompareChoices() {
+  const defaults = new Set(app.bootstrap.defaultCompareStrategies || []);
+  elements.compareList.innerHTML = "";
+  for (const strategy of app.bootstrap.strategies) {
+    const label = document.createElement("label");
+    label.className = "strategy-check";
+    label.innerHTML = `
+      <input type="checkbox" value="${escapeHtml(strategy.name)}" ${defaults.has(strategy.name) ? "checked" : ""}>
+      <span>${escapeHtml(strategy.name)}</span>
+    `;
+    elements.compareList.append(label);
+  }
+}
+
 function renderParams() {
   const strategy = selectedStrategy();
   elements.paramGrid.innerHTML = "";
   for (const param of strategy?.params || []) {
     const label = document.createElement("label");
-    label.textContent = param.name;
+    label.textContent = friendlyParam(param.name);
     const input = document.createElement("input");
     input.className = "param-input";
     input.dataset.name = param.name;
@@ -162,9 +198,22 @@ function renderReports(reports) {
   }
 }
 
+function renderEmptyState() {
+  elements.metrics.innerHTML = `
+    <div class="metric ghost-metric"><span>대기</span><strong>전략을 실행하세요</strong></div>
+    <div class="metric ghost-metric"><span>비교</span><strong>전략 비교 버튼</strong></div>
+  `;
+  elements.trades.innerHTML = `<tr><td colspan="6">거래 없음</td></tr>`;
+  elements.paper.innerHTML = `<tr><td colspan="5">주문 없음</td></tr>`;
+  elements.compareBody.innerHTML = `<tr><td colspan="8">비교 결과 없음</td></tr>`;
+  elements.compareSummary.innerHTML = "";
+  drawEquity([]);
+  drawCompare([]);
+}
+
 async function runBacktest() {
   await withBusy(elements.run, "실행 중", async () => {
-    setStatus("백테스트 실행 중");
+    setStatus("단일 전략 백테스트 중");
     const data = await request("/api/backtest", {
       method: "POST",
       body: JSON.stringify(buildPayload()),
@@ -173,6 +222,23 @@ async function runBacktest() {
     renderReports(data.availableReports || []);
     showToast("백테스트 완료");
     setStatus(`${data.result.strategy} 완료`);
+  });
+}
+
+async function runCompare() {
+  await withBusy(elements.compare, "비교 중", async () => {
+    setStatus("여러 전략 비교 중");
+    const payload = buildPayload();
+    payload.compareStrategies = selectedCompareStrategies();
+    const data = await request("/api/compare", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    renderCompare(data);
+    switchTab("compare");
+    const leader = data.leader?.label || data.leader?.strategy || "추천 후보";
+    showToast(`${leader} 전략이 가장 균형 잡힌 후보입니다`);
+    setStatus("전략 비교 완료");
   });
 }
 
@@ -195,7 +261,7 @@ async function runPaperPlan() {
 function buildPayload() {
   const configPath = elements.config.value;
   if (configPath) {
-    return { configPath };
+    return { configPath, compareStrategies: selectedCompareStrategies() };
   }
   const risk = {};
   for (const [key, selector] of Object.entries(riskMap)) {
@@ -225,29 +291,89 @@ function readParams() {
   return params;
 }
 
+function selectedCompareStrategies() {
+  const checked = $$("#compareStrategyList input:checked").map((input) => input.value);
+  return checked.length ? checked : app.bootstrap.defaultCompareStrategies;
+}
+
 function renderBacktest(result) {
   const metrics = result.metrics || {};
   const rows = [
-    ["최종 자산", formatMoney(result.finalEquity)],
-    ["총 수익률", formatPct(metrics.total_return), metrics.total_return],
-    ["Sharpe", formatNumber(metrics.sharpe)],
-    ["최대 낙폭", formatPct(metrics.max_drawdown), -metrics.max_drawdown],
+    ["마지막 금액", formatMoney(result.finalEquity)],
+    ["수익", formatPct(metrics.total_return), metrics.total_return],
+    ["효율 점수", formatNumber(metrics.sharpe)],
+    ["가장 큰 하락", formatPct(metrics.max_drawdown), -metrics.max_drawdown],
     ["거래 수", formatInteger(result.tradeCount)],
     ["수수료", formatMoney(metrics.fees_paid)],
-    ["회전율", formatMoney(metrics.turnover)],
-    ["리스크", result.riskReason || "정상"],
+    ["총 거래액", formatMoney(metrics.turnover)],
+    ["안전장치", result.riskReason || "정상"],
   ];
   elements.metrics.innerHTML = "";
   for (const [label, value, score] of rows) {
     const metric = document.createElement("div");
-    metric.className = "metric";
+    metric.className = "metric pop-in";
     metric.innerHTML = `<span>${label}</span><strong class="${score === undefined ? "" : classFor(score)}">${value}</strong>`;
     elements.metrics.append(metric);
   }
-  drawEquity(result.equityCurve || []);
   app.equityCurve = result.equityCurve || [];
+  drawEquity(app.equityCurve);
   renderTrades(result.trades || []);
   switchTab("backtest");
+}
+
+function renderCompare(data) {
+  app.compareRows = data.rows || [];
+  renderCompareSummary(data.summary || {});
+  renderCompareTable(app.compareRows);
+  drawCompare(app.compareRows);
+  if (data.errors?.length) {
+    showToast(`${data.errors.length}개 전략은 조건이 맞지 않아 건너뛰었습니다`, true);
+  }
+}
+
+function renderCompareSummary(summary) {
+  const cards = [
+    ["균형 후보", summary.balanced],
+    ["수익 후보", summary.bestReturn],
+    ["방어 후보", summary.lowestRisk],
+  ];
+  elements.compareSummary.innerHTML = cards
+    .map(([title, item]) => {
+      if (!item) {
+        return `<div class="summary-card"><span>${title}</span><strong>대기</strong><small>-</small></div>`;
+      }
+      return `
+        <div class="summary-card">
+          <span>${title}</span>
+          <strong>${escapeHtml(item.label || item.strategy)}</strong>
+          <small>수익 ${formatPct(item.totalReturn)} · 하락 ${formatPct(item.maxDrop)} · 점수 ${formatNumber(item.balanceScore, 1)}</small>
+        </div>
+      `;
+    })
+    .join("");
+}
+
+function renderCompareTable(rows) {
+  elements.compareBody.innerHTML = "";
+  if (!rows.length) {
+    elements.compareBody.innerHTML = `<tr><td colspan="8">비교 결과 없음</td></tr>`;
+    return;
+  }
+  rows.forEach((row, index) => {
+    const tr = document.createElement("tr");
+    tr.className = index === 0 ? "leader-row" : "";
+    tr.innerHTML = `
+      <td>${index + 1}</td>
+      <td><strong>${escapeHtml(row.label || row.strategy)}</strong><span class="subtext">${escapeHtml(row.strategy)}</span></td>
+      <td><div class="score-pill">${formatNumber(row.balanceScore, 1)}</div></td>
+      <td class="${classFor(row.totalReturn)}">${formatPct(row.totalReturn)}</td>
+      <td class="negative">${formatPct(row.maxDrop)}</td>
+      <td>${escapeHtml(row.riskLevel)}</td>
+      <td>${formatInteger(row.tradeCount)}</td>
+      <td>${escapeHtml(row.plainSummary)}</td>
+    `;
+    elements.compareBody.append(tr);
+  });
 }
 
 function renderTrades(trades) {
@@ -294,17 +420,65 @@ function renderPaperOrders(orders, data) {
 
 function drawEquity(points) {
   const canvas = elements.canvas;
-  const ctx = canvas.getContext("2d");
+  const ctx = prepareCanvas(canvas, 260);
+  const width = canvas.clientWidth;
+  const height = 260;
+  drawGrid(ctx, width, height);
+  if (!points.length) {
+    drawEmptyText(ctx, "결과 대기 중");
+    return;
+  }
+  const values = points.map((point) => point.equity);
+  drawLine(ctx, values, "#2563eb", width, height);
+  ctx.fillStyle = "#374151";
+  ctx.fillText(formatMoney(Math.max(...values)), 18, 24);
+  ctx.fillText(formatMoney(Math.min(...values)), 18, height - 10);
+}
+
+function drawCompare(rows) {
+  const canvas = elements.compareCanvas;
+  const ctx = prepareCanvas(canvas, 280);
+  const width = canvas.clientWidth;
+  const height = 280;
+  drawGrid(ctx, width, height);
+  if (!rows.length) {
+    drawEmptyText(ctx, "전략 비교 대기 중");
+    return;
+  }
+  const maxScore = Math.max(...rows.map((row) => row.balanceScore), 1);
+  const barHeight = Math.min(26, Math.max(18, (height - 52) / rows.length - 8));
+  rows.slice(0, 8).forEach((row, index) => {
+    const y = 36 + index * (barHeight + 10);
+    const label = row.label || row.strategy;
+    const x = 150;
+    const barWidth = ((width - x - 32) * row.balanceScore) / maxScore;
+    const fill = index === 0 ? "#188653" : index < 3 ? "#2563eb" : "#b7791f";
+    ctx.fillStyle = "#374151";
+    ctx.fillText(label.slice(0, 16), 16, y + barHeight - 7);
+    roundedRect(ctx, x, y, width - x - 20, barHeight, 6, "#edf2f7");
+    roundedRect(ctx, x, y, Math.max(6, barWidth), barHeight, 6, fill);
+    ctx.fillStyle = "#1f2937";
+    ctx.fillText(formatNumber(row.balanceScore, 1), x + Math.max(8, barWidth) + 8, y + barHeight - 7);
+  });
+}
+
+function prepareCanvas(canvas, height) {
   const dpr = window.devicePixelRatio || 1;
   const rect = canvas.getBoundingClientRect();
-  canvas.width = Math.max(320, Math.floor(rect.width * dpr));
-  canvas.height = Math.floor(260 * dpr);
-  ctx.scale(dpr, dpr);
-  const width = canvas.width / dpr;
-  const height = canvas.height / dpr;
+  const width = Math.max(320, Math.floor(rect.width || canvas.width));
+  canvas.width = Math.floor(width * dpr);
+  canvas.height = Math.floor(height * dpr);
+  canvas.style.height = `${height}px`;
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, width, height);
   ctx.fillStyle = "#fbfcfe";
   ctx.fillRect(0, 0, width, height);
+  ctx.font = "12px Arial";
+  return ctx;
+}
+
+function drawGrid(ctx, width, height) {
   ctx.strokeStyle = "#e2e8f0";
   ctx.lineWidth = 1;
   for (let i = 1; i < 5; i += 1) {
@@ -314,12 +488,14 @@ function drawEquity(points) {
     ctx.lineTo(width - 12, y);
     ctx.stroke();
   }
-  if (!points.length) {
-    ctx.fillStyle = "#687385";
-    ctx.fillText("결과 대기 중", 18, 28);
-    return;
-  }
-  const values = points.map((point) => point.equity);
+}
+
+function drawEmptyText(ctx, text) {
+  ctx.fillStyle = "#687385";
+  ctx.fillText(text, 18, 28);
+}
+
+function drawLine(ctx, values, color, width, height) {
   const min = Math.min(...values);
   const max = Math.max(...values);
   const range = max - min || 1;
@@ -327,8 +503,8 @@ function drawEquity(points) {
   const right = width - 14;
   const top = 14;
   const bottom = height - 24;
-  ctx.strokeStyle = "#2563eb";
-  ctx.lineWidth = 2;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 2.5;
   ctx.beginPath();
   values.forEach((value, index) => {
     const x = left + ((right - left) * index) / Math.max(1, values.length - 1);
@@ -337,9 +513,21 @@ function drawEquity(points) {
     else ctx.lineTo(x, y);
   });
   ctx.stroke();
-  ctx.fillStyle = "#374151";
-  ctx.fillText(formatMoney(max), 18, 24);
-  ctx.fillText(formatMoney(min), 18, height - 10);
+}
+
+function roundedRect(ctx, x, y, width, height, radius, color) {
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.lineTo(x + width - radius, y);
+  ctx.quadraticCurveTo(x + width, y, x + width, y + radius);
+  ctx.lineTo(x + width, y + height - radius);
+  ctx.quadraticCurveTo(x + width, y + height, x + width - radius, y + height);
+  ctx.lineTo(x + radius, y + height);
+  ctx.quadraticCurveTo(x, y + height, x, y + height - radius);
+  ctx.lineTo(x, y + radius);
+  ctx.quadraticCurveTo(x, y, x + radius, y);
+  ctx.fill();
 }
 
 async function request(url, options = {}) {
@@ -402,6 +590,33 @@ function showToast(message, isError = false) {
   showToast.timer = setTimeout(() => elements.toast.classList.add("hidden"), 3200);
 }
 
+function friendlyParam(name) {
+  const labels = {
+    fast: "빠른 기준",
+    slow: "느린 기준",
+    weight: "투자 비중",
+    lookback: "되돌아볼 기간",
+    top_k: "고를 종목 수",
+    window: "계산 기간",
+    oversold: "싸다고 볼 선",
+    overbought: "비싸다고 볼 선",
+    stdevs: "밴드 폭",
+    entry_z: "진입 기준",
+    exit_z: "청산 기준",
+    gross_weight: "전체 비중",
+    levels: "구간 수",
+    max_weight: "최대 비중",
+    k: "돌파 강도",
+    entry_window: "돌파 기간",
+    exit_window: "나갈 기간",
+    ma_window: "큰 흐름 기준",
+    vol_window: "흔들림 기간",
+    target_vol: "목표 흔들림",
+    rebalance_every: "다시 맞출 주기",
+  };
+  return labels[name] || name;
+}
+
 function formatMoney(value) {
   return Number(value || 0).toLocaleString("ko-KR", {
     maximumFractionDigits: 2,
@@ -435,5 +650,9 @@ function escapeHtml(value) {
   return div.innerHTML;
 }
 
-window.addEventListener("resize", () => drawEquity(app.equityCurve));
+window.addEventListener("resize", () => {
+  if (app.activeTab === "backtest") drawEquity(app.equityCurve);
+  if (app.activeTab === "compare") drawCompare(app.compareRows);
+});
+
 init().catch((error) => showToast(error.message, true));
