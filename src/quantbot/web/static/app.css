@@ -213,6 +213,12 @@ h2 {
   padding: 16px;
 }
 
+.risk-panel {
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+}
+
 .results-panel {
   padding: 0;
   overflow: hidden;
@@ -449,7 +455,11 @@ button:disabled {
 }
 
 .compare-box {
-  margin: 12px 0;
+  display: flex;
+  min-height: 0;
+  flex: 1 1 auto;
+  flex-direction: column;
+  margin: 10px 0;
   border: 1px solid var(--line);
   border-radius: 8px;
   padding: 10px;
@@ -460,9 +470,11 @@ button:disabled {
   display: grid;
   grid-template-columns: 1fr;
   gap: 6px;
-  max-height: 190px;
+  min-height: 300px;
+  max-height: none;
   margin-top: 8px;
   overflow: auto;
+  scrollbar-gutter: stable;
 }
 
 .strategy-check {
@@ -474,6 +486,10 @@ button:disabled {
   padding: 6px 8px;
   background: #ffffff;
   font-weight: 600;
+}
+
+.risk-panel .paper-actions {
+  margin-top: 0;
 }
 
 .strategy-check input {
