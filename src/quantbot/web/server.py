@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import mimetypes
 import threading
@@ -158,6 +159,7 @@ def build_bootstrap_payload(project_root: Path) -> dict:
             "crypto": ["BTC/USDT", "ETH/USDT", "SOL/USDT"],
             "equity": ["SPY", "QQQ", "TLT", "GLD"],
         },
+        "dataSourceStatus": data_source_status(),
         "defaultCompareStrategies": default_compare_strategies(),
         "starterProfiles": starter_profiles(),
         "assetImages": {symbol: asset_image_path(symbol) for symbol in bootstrap_symbols()},
@@ -219,6 +221,33 @@ def bootstrap_symbols() -> list[str]:
         "XLF",
         "XLE",
     ]
+
+
+def data_source_status() -> dict:
+    market_note = "실제 시장 자료 기능은 선택 설치가 필요합니다. 지금은 연습용 가격 자료를 사용하세요."
+    return {
+        "synthetic": {
+            "available": True,
+            "label": "연습용",
+            "note": "설치 없이 바로 쓸 수 있는 연습용 가격 자료입니다.",
+        },
+        "yahoo": {
+            "available": importlib.util.find_spec("yfinance") is not None,
+            "label": "주식 자료",
+            "note": "yfinance 설치 후 사용할 수 있습니다." if importlib.util.find_spec("yfinance") is None else "Yahoo Finance에서 주식/ETF 가격을 가져옵니다.",
+        },
+        "ccxt": {
+            "available": importlib.util.find_spec("ccxt") is not None,
+            "label": "코인 자료",
+            "note": "ccxt 설치 후 사용할 수 있습니다." if importlib.util.find_spec("ccxt") is None else "거래소에서 코인 가격을 가져옵니다.",
+        },
+        "csv": {
+            "available": True,
+            "label": "내 파일",
+            "note": "직접 준비한 CSV 가격 파일을 사용합니다.",
+        },
+        "marketInstallHint": market_note,
+    }
 
 
 def list_configs(project_root: Path) -> list[str]:

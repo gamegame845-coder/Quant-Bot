@@ -98,7 +98,9 @@ class YahooFinanceSource:
         try:
             import yfinance as yf
         except ImportError as exc:
-            raise RuntimeError("Install optional dependencies with: pip install -e .[market]") from exc
+            raise RuntimeError(
+                "주식 자료 기능이 아직 설치되지 않았습니다. 지금은 연습용 가격 자료를 사용하거나, 터미널에서 pip install -e .[market] 설치 후 다시 실행해주세요."
+            ) from exc
 
         bars: list[Bar] = []
         for symbol in symbols:
@@ -133,7 +135,9 @@ class CcxtOhlcvSource:
         try:
             import ccxt
         except ImportError as exc:
-            raise RuntimeError("Install optional dependencies with: pip install -e .[market]") from exc
+            raise RuntimeError(
+                "코인 실시간 자료 기능이 아직 설치되지 않았습니다. 지금은 연습용 가격 자료를 사용하거나, 터미널에서 pip install -e .[market] 설치 후 다시 실행해주세요."
+            ) from exc
 
         exchange_type = getattr(ccxt, self.exchange_id)
         exchange = exchange_type({"enableRateLimit": True})

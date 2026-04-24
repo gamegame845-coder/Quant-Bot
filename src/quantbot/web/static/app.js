@@ -36,9 +36,11 @@ const elements = {
   strategy: $("#strategySelect"),
   symbols: $("#symbolsInput"),
   csvPath: $("#csvPathInput"),
+  sourceHelp: $("#sourceHelp"),
   paramGrid: $("#paramGrid"),
   metrics: $("#metricsGrid"),
   overview: $("#resultOverview"),
+  infographics: $("#resultInfographics"),
   trades: $("#tradesBody"),
   paper: $("#paperBody"),
   reports: $("#reportsBody"),
@@ -118,9 +120,15 @@ function wireEvents() {
   $("#sourceSelect").addEventListener("click", (event) => {
     const button = event.target.closest("button[data-source]");
     if (!button) return;
+    if (button.disabled) {
+      showToast("이 가격 자료 기능은 아직 설치되지 않아 연습용 자료를 사용합니다.", true);
+      setSource("synthetic", { silent: true });
+      return;
+    }
     setActive("#sourceSelect button", button);
     app.source = button.dataset.source;
     $(".csv-field").classList.toggle("hidden", app.source !== "csv");
+    updateSourceHelp();
   });
 
   $("#resultTabs").addEventListener("click", (event) => {
@@ -142,6 +150,7 @@ async function loadBootstrap() {
   renderStrategies();
   renderStarterProfiles();
   renderCompareChoices();
+  renderSourceAvailability();
   renderRiskDefaults();
   renderConfigs();
   renderReports(data.reports || []);
@@ -187,6 +196,28 @@ function renderCompareChoices() {
     elements.compareList.append(label);
   }
   updateCompareSelectionNote();
+}
+
+function renderSourceAvailability() {
+  const statusMap = app.bootstrap?.dataSourceStatus || {};
+  $$("#sourceSelect button[data-source]").forEach((button) => {
+    const source = button.dataset.source;
+    const status = statusMap[source];
+    const unavailable = status && status.available === false;
+    button.disabled = unavailable;
+    button.classList.toggle("unavailable", unavailable);
+    button.title = unavailable ? `${status.label} 기능은 아직 설치되지 않았습니다. 연습용 자료를 사용하세요.` : status?.note || "";
+  });
+  if (statusMap[app.source]?.available === false) {
+    setSource("synthetic", { silent: true });
+  }
+  updateSourceHelp();
+}
+
+function updateSourceHelp() {
+  if (!elements.sourceHelp) return;
+  const status = app.bootstrap?.dataSourceStatus?.[app.source];
+  elements.sourceHelp.textContent = status?.note || "연습용 가격 자료로 안전하게 시작합니다.";
 }
 
 function renderParams() {
@@ -235,11 +266,17 @@ function applySelectedStarterProfile() {
   setStatus("추천값 적용 완료");
 }
 
-function setSource(source) {
-  app.source = source;
-  const button = $(`#sourceSelect button[data-source="${source}"]`);
+function setSource(source, options = {}) {
+  const status = app.bootstrap?.dataSourceStatus?.[source];
+  const safeSource = status && status.available === false ? "synthetic" : source;
+  app.source = safeSource;
+  const button = $(`#sourceSelect button[data-source="${safeSource}"]`);
   if (button) setActive("#sourceSelect button", button);
   $(".csv-field").classList.toggle("hidden", app.source !== "csv");
+  updateSourceHelp();
+  if (safeSource !== source && !options.silent) {
+    showToast("선택한 가격 자료 기능이 아직 설치되지 않아 연습용 자료로 바꿨습니다.", true);
+  }
 }
 
 function setPreset(preset) {
@@ -316,6 +353,7 @@ function renderReports(reports) {
 
 function renderEmptyState() {
   renderResultOverview();
+  renderResultInfographics();
   elements.resultGuide.innerHTML = `
     <div class="guide-card">
       <strong>처음이라면 여러 방법 비교부터</strong>
@@ -600,6 +638,7 @@ function renderBacktest(result) {
     ["돈 지키기 장치", result.riskReason || "정상"],
   ];
   renderResultOverview(result);
+  renderResultInfographics(result);
   elements.metrics.innerHTML = "";
   for (const [label, value, score] of rows) {
     const metric = document.createElement("div");
@@ -638,6 +677,37 @@ function renderResultOverview(result = null) {
         </div>
       `;
     })
+    .join("");
+}
+
+function renderResultInfographics(result = null) {
+  if (!elements.infographics) return;
+  const metrics = result?.metrics || {};
+  const totalReturn = Number(metrics.total_return || 0);
+  const maxDrop = Number(metrics.max_drawdown || 0);
+  const tradeCount = Number(result?.tradeCount || 0);
+  const returnScore = clamp(50 + totalReturn * 180, 4, 100);
+  const safetyScore = clamp(100 - maxDrop * 600, 4, 100);
+  const activityScore = clamp(tradeCount / 6, 4, 100);
+  const tone = totalReturn >= 0 ? "good" : "warn";
+  const rows = [
+    ["돈 흐름", result ? formatPct(totalReturn) : "대기", "벌었는지 먼저 확인", returnScore, tone],
+    ["위험 온도", result ? formatPct(maxDrop) : "대기", "크게 빠진 구간", safetyScore, maxDrop > 0.1 ? "warn" : "good"],
+    ["거래 활동", result ? `${formatInteger(tradeCount)}회` : "대기", "사고판 빈도", activityScore, tradeCount > 500 ? "warn" : "good"],
+  ];
+  elements.infographics.innerHTML = rows
+    .map(([title, value, note, width, state]) => `
+      <div class="info-card ${state}">
+        <div>
+          <span>${title}</span>
+          <strong>${value}</strong>
+          <small>${note}</small>
+        </div>
+        <div class="mini-meter" aria-hidden="true">
+          <i style="width: ${width}%"></i>
+        </div>
+      </div>
+    `)
     .join("");
 }
 
@@ -995,6 +1065,9 @@ function friendlyErrorMessage(error) {
   if (raw.includes("CSV")) {
     return "내 파일을 쓰려면 가격 파일 위치를 입력해주세요.";
   }
+  if (raw.includes("optional dependencies") || raw.includes("pip install -e .[market]")) {
+    return "실제 시장 가격 자료 기능이 아직 설치되지 않았습니다. 지금은 연습용 가격 자료를 사용해주세요.";
+  }
   return raw;
 }
 
@@ -1042,6 +1115,10 @@ function formatNumber(value, digits = 3) {
 
 function formatInteger(value) {
   return Number(value || 0).toLocaleString("ko-KR", { maximumFractionDigits: 0 });
+}
+
+function clamp(value, min, max) {
+  return Math.min(max, Math.max(min, Number(value || 0)));
 }
 
 function formatTime(value) {

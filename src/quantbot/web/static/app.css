@@ -280,6 +280,9 @@ button {
   color: var(--ink);
   background: #ffffff;
   cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   transition: transform 160ms ease, box-shadow 160ms ease, border-color 160ms ease, background 160ms ease;
 }
 
@@ -360,6 +363,22 @@ button:disabled {
 .tabs button.active {
   color: var(--blue);
   background: var(--blue-soft);
+}
+
+.segmented button.unavailable,
+.segmented button:disabled {
+  color: #9aa4b2;
+  background: #f3f5f8;
+  cursor: not-allowed;
+  opacity: 0.82;
+}
+
+.source-note {
+  display: block;
+  margin-top: 7px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
 }
 
 .split,
@@ -595,6 +614,58 @@ button:disabled {
   line-height: 1.1;
 }
 
+.result-infographics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(150px, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.info-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 86px;
+  gap: 12px;
+  align-items: center;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 12px;
+  background: #ffffff;
+  box-shadow: var(--soft-shadow);
+}
+
+.info-card span,
+.info-card small {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.info-card strong {
+  display: block;
+  margin-top: 4px;
+  color: #172033;
+  font-size: 18px;
+  line-height: 1.1;
+}
+
+.mini-meter {
+  height: 10px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: #edf2f7;
+}
+
+.mini-meter i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--blue), var(--green));
+}
+
+.info-card.warn .mini-meter i {
+  background: linear-gradient(90deg, var(--amber), var(--red));
+}
+
 .metrics,
 .compare-summary {
   display: grid;
@@ -672,6 +743,24 @@ button:disabled {
   margin-top: 6px;
   color: var(--muted);
   line-height: 1.45;
+}
+
+.starter-step small,
+.source-note,
+.compare-box-head small,
+.strategy-check small,
+.help-box,
+.overview-card small,
+.info-card small,
+.summary-card small,
+.guide-card span,
+.asset-card span,
+.auto-status-card small,
+.table-title span,
+.subtext {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .table-title {
@@ -941,6 +1030,7 @@ table {
 .starter-step,
 .starter-actions,
 .overview-card,
+.info-card,
 .metric,
 .summary-card,
 .guide-card,
@@ -1040,6 +1130,7 @@ select,
 }
 
 .overview-card,
+.info-card,
 .metric,
 .summary-card,
 .asset-card {
@@ -1047,6 +1138,7 @@ select,
 }
 
 .overview-card:hover,
+.info-card:hover,
 .metric:hover,
 .summary-card:hover,
 .asset-card:hover {
@@ -1117,6 +1209,8 @@ tbody tr:hover {
 
 .overview-card span,
 .overview-card small,
+.info-card span,
+.info-card small,
 .metric span,
 .summary-card span,
 .auto-status-card span,
@@ -1127,6 +1221,7 @@ tbody tr:hover {
 }
 
 .overview-card strong,
+.info-card strong,
 .metric strong,
 .summary-card strong,
 .auto-status-card strong,
@@ -1220,6 +1315,7 @@ tbody tr:hover {
   .param-grid,
   .risk-grid,
   .result-overview,
+  .result-infographics,
   .metrics,
   .compare-summary {
     grid-template-columns: 1fr;
