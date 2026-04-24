@@ -853,8 +853,23 @@ button:disabled {
   background: #ffffff;
 }
 
-.compare-table-wrap {
-  max-height: 360px;
+.table-wrap.compare-table-wrap {
+  max-height: none;
+  margin-top: 6px;
+  overflow: visible;
+}
+
+.compare-table-wrap table {
+  min-width: 0;
+}
+
+.compare-table-wrap th {
+  position: static;
+}
+
+.compare-table-wrap th,
+.compare-table-wrap td {
+  padding: 8px 9px;
 }
 
 .auto-control-bar {
