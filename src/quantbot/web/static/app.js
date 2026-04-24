@@ -5,6 +5,7 @@ const app = {
   activeTab: "backtest",
   equityCurve: [],
   compareRows: [],
+  beginnerMode: true,
 };
 
 const $ = (selector) => document.querySelector(selector);
@@ -15,6 +16,10 @@ const elements = {
   run: $("#runBtn"),
   compare: $("#compareBtn"),
   refresh: $("#refreshBtn"),
+  beginnerMode: $("#beginnerModeInput"),
+  starter: $("#starterBtn"),
+  starterCompare: $("#starterCompareBtn"),
+  starterProfile: $("#starterProfileSelect"),
   paperPlan: $("#paperPlanBtn"),
   saveLedger: $("#saveLedgerInput"),
   config: $("#configSelect"),
@@ -29,6 +34,8 @@ const elements = {
   compareBody: $("#compareBody"),
   compareSummary: $("#compareSummary"),
   compareList: $("#compareStrategyList"),
+  strategyHelp: $("#strategyHelp"),
+  resultGuide: $("#resultGuide"),
   canvas: $("#equityCanvas"),
   compareCanvas: $("#compareCanvas"),
   toast: $("#toast"),
@@ -64,6 +71,12 @@ async function init() {
 
 function wireEvents() {
   elements.refresh.addEventListener("click", loadBootstrap);
+  elements.beginnerMode.addEventListener("change", toggleBeginnerMode);
+  elements.starter.addEventListener("click", applySelectedStarterProfile);
+  elements.starterCompare.addEventListener("click", async () => {
+    applySelectedStarterProfile();
+    await runCompare();
+  });
   elements.run.addEventListener("click", runBacktest);
   elements.compare.addEventListener("click", runCompare);
   elements.paperPlan.addEventListener("click", runPaperPlan);
@@ -104,10 +117,12 @@ async function loadBootstrap() {
   const data = await request("/api/bootstrap");
   app.bootstrap = data;
   renderStrategies();
+  renderStarterProfiles();
   renderCompareChoices();
   renderRiskDefaults();
   renderConfigs();
   renderReports(data.reports || []);
+  toggleBeginnerMode();
   renderEmptyState();
   setStatus("대기 중");
 }
@@ -117,11 +132,22 @@ function renderStrategies() {
   for (const strategy of app.bootstrap.strategies) {
     const option = document.createElement("option");
     option.value = strategy.name;
-    option.textContent = strategy.name;
+    option.textContent = strategy.label ? `${strategy.label} (${strategy.name})` : strategy.name;
+    option.title = strategy.plainSummary || strategy.description || "";
     elements.strategy.append(option);
   }
   elements.strategy.value = "momentum_rotation";
   renderParams();
+}
+
+function renderStarterProfiles() {
+  elements.starterProfile.innerHTML = "";
+  for (const profile of app.bootstrap.starterProfiles || []) {
+    const option = document.createElement("option");
+    option.value = profile.id;
+    option.textContent = profile.label;
+    elements.starterProfile.append(option);
+  }
 }
 
 function renderCompareChoices() {
@@ -132,7 +158,7 @@ function renderCompareChoices() {
     label.className = "strategy-check";
     label.innerHTML = `
       <input type="checkbox" value="${escapeHtml(strategy.name)}" ${defaults.has(strategy.name) ? "checked" : ""}>
-      <span>${escapeHtml(strategy.name)}</span>
+      <span>${escapeHtml(strategy.label || strategy.name)}<small>${escapeHtml(strategy.name)}</small></span>
     `;
     elements.compareList.append(label);
   }
@@ -140,6 +166,7 @@ function renderCompareChoices() {
 
 function renderParams() {
   const strategy = selectedStrategy();
+  elements.strategyHelp.textContent = strategy?.plainSummary || strategy?.description || "";
   elements.paramGrid.innerHTML = "";
   for (const param of strategy?.params || []) {
     const label = document.createElement("label");
@@ -157,6 +184,50 @@ function renderParams() {
     label.append(input);
     elements.paramGrid.append(label);
   }
+}
+
+function toggleBeginnerMode() {
+  app.beginnerMode = elements.beginnerMode.checked;
+  document.body.classList.toggle("beginner-mode", app.beginnerMode);
+}
+
+function applySelectedStarterProfile() {
+  const profiles = app.bootstrap?.starterProfiles || [];
+  const profile = profiles.find((item) => item.id === elements.starterProfile.value) || profiles[0];
+  if (!profile) return;
+  setSource(profile.source || "synthetic");
+  const isEquity = (profile.symbols || []).some((symbol) => !symbol.includes("/"));
+  setPreset(isEquity ? "equity" : "crypto");
+  elements.symbols.value = (profile.symbols || []).join(", ");
+  elements.strategy.value = profile.strategy || "momentum_rotation";
+  $("#capitalInput").value = profile.initialCapital ?? 1000;
+  $("#rowsInput").value = profile.rows ?? 500;
+  $("#feeInput").value = profile.feeBps ?? 10;
+  $("#slippageInput").value = profile.slippageBps ?? 5;
+  renderParams();
+  checkCompareStrategies(profile.compareStrategies || app.bootstrap.defaultCompareStrategies || []);
+  showToast("추천값을 적용했습니다");
+  setStatus("추천값 적용 완료");
+}
+
+function setSource(source) {
+  app.source = source;
+  const button = $(`#sourceSelect button[data-source="${source}"]`);
+  if (button) setActive("#sourceSelect button", button);
+  $(".csv-field").classList.toggle("hidden", app.source !== "csv");
+}
+
+function setPreset(preset) {
+  app.preset = preset;
+  const button = $(`#marketPreset button[data-preset="${preset}"]`);
+  if (button) setActive("#marketPreset button", button);
+}
+
+function checkCompareStrategies(names) {
+  const selected = new Set(names);
+  $$("#compareStrategyList input").forEach((input) => {
+    input.checked = selected.has(input.value);
+  });
 }
 
 function renderRiskDefaults() {
@@ -199,6 +270,12 @@ function renderReports(reports) {
 }
 
 function renderEmptyState() {
+  elements.resultGuide.innerHTML = `
+    <div class="guide-card">
+      <strong>처음이라면 전략 비교부터</strong>
+      <span>위쪽의 추천 비교 실행을 누르면 여러 전략을 같은 조건으로 비교합니다.</span>
+    </div>
+  `;
   elements.metrics.innerHTML = `
     <div class="metric ghost-metric"><span>대기</span><strong>전략을 실행하세요</strong></div>
     <div class="metric ghost-metric"><span>비교</span><strong>전략 비교 버튼</strong></div>
@@ -316,9 +393,37 @@ function renderBacktest(result) {
     elements.metrics.append(metric);
   }
   app.equityCurve = result.equityCurve || [];
+  renderResultGuide(result);
   drawEquity(app.equityCurve);
   renderTrades(result.trades || []);
   switchTab("backtest");
+}
+
+function renderResultGuide(result) {
+  const metrics = result.metrics || {};
+  const totalReturn = Number(metrics.total_return || 0);
+  const maxDrop = Number(metrics.max_drawdown || 0);
+  let tone = "neutral";
+  let title = "결과를 확인했습니다";
+  let body = "수익과 가장 큰 하락을 함께 보세요. 수익이 높아도 하락폭이 크면 초보 단계에서는 부담이 큽니다.";
+  if (totalReturn > 0 && maxDrop < 0.08) {
+    tone = "good";
+    title = "수익과 방어가 모두 괜찮습니다";
+    body = "샘플 기준으로는 비교적 안정적인 결과입니다. 바로 실거래보다 페이퍼 주문으로 한 번 더 확인하세요.";
+  } else if (totalReturn > 0) {
+    title = "수익은 났지만 흔들림을 확인하세요";
+    body = "수익이 있어도 중간 하락이 크면 실제 운용에서 버티기 어렵습니다. 전략 비교 탭에서 더 안정적인 후보를 찾아보세요.";
+  } else if (maxDrop > 0.1) {
+    tone = "warn";
+    title = "초보자에게는 부담스러운 결과입니다";
+    body = "가장 큰 하락이 큽니다. 투자 비중을 줄이거나 안정형 전략과 비교하는 편이 좋습니다.";
+  }
+  elements.resultGuide.innerHTML = `
+    <div class="guide-card ${tone}">
+      <strong>${title}</strong>
+      <span>${body}</span>
+    </div>
+  `;
 }
 
 function renderCompare(data) {
@@ -328,6 +433,15 @@ function renderCompare(data) {
   drawCompare(app.compareRows);
   if (data.errors?.length) {
     showToast(`${data.errors.length}개 전략은 조건이 맞지 않아 건너뛰었습니다`, true);
+  }
+  const leader = data.leader;
+  if (leader) {
+    elements.resultGuide.innerHTML = `
+      <div class="guide-card good">
+        <strong>${escapeHtml(leader.label || leader.strategy)} 전략이 균형 후보입니다</strong>
+        <span>안정 점수는 수익, 가장 큰 하락, 효율 점수, 거래 수를 함께 본 값입니다.</span>
+      </div>
+    `;
   }
 }
 

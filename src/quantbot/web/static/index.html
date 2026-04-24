@@ -16,17 +16,44 @@
       </div>
     </div>
     <div class="top-actions">
+      <label class="mode-toggle" title="처음 쓰는 화면으로 단순화합니다">
+        <input id="beginnerModeInput" type="checkbox" checked>
+        초보 모드
+      </label>
+      <button class="ghost" id="starterBtn" type="button">추천값 적용</button>
       <button class="ghost" id="refreshBtn" type="button">새로고침</button>
       <button class="secondary" id="compareBtn" type="button">전략 비교</button>
       <button class="primary" id="runBtn" type="button">백테스트 실행</button>
     </div>
   </header>
 
+  <section class="starter-strip" aria-label="초보자 흐름">
+    <div class="starter-step active">
+      <span>1</span>
+      <strong>추천값</strong>
+      <small>샘플 데이터로 안전하게 시작</small>
+    </div>
+    <div class="starter-step">
+      <span>2</span>
+      <strong>전략 비교</strong>
+      <small>수익과 하락을 함께 확인</small>
+    </div>
+    <div class="starter-step">
+      <span>3</span>
+      <strong>페이퍼</strong>
+      <small>실제 돈 없이 주문 연습</small>
+    </div>
+    <div class="starter-actions">
+      <select id="starterProfileSelect" title="추천 실험"></select>
+      <button class="secondary" id="starterCompareBtn" type="button">추천 비교 실행</button>
+    </div>
+  </section>
+
   <main class="layout">
     <section class="panel controls-panel">
       <div class="panel-head">
         <h2>실험 설정</h2>
-        <select id="configSelect" title="설정 파일">
+        <select id="configSelect" class="advanced-only" title="설정 파일">
           <option value="">직접 설정</option>
         </select>
       </div>
@@ -54,7 +81,7 @@
         <input id="symbolsInput" type="text" value="BTC/USDT, ETH/USDT, SOL/USDT">
       </div>
 
-      <div class="field csv-field hidden">
+      <div class="field csv-field hidden advanced-only">
         <label for="csvPathInput">CSV 경로</label>
         <input id="csvPathInput" type="text" placeholder="data/prices.csv">
       </div>
@@ -64,7 +91,9 @@
         <select id="strategySelect"></select>
       </div>
 
-      <div id="paramGrid" class="param-grid"></div>
+      <div id="strategyHelp" class="help-box"></div>
+
+      <div id="paramGrid" class="param-grid advanced-only"></div>
 
       <div class="split">
         <div class="field">
@@ -77,7 +106,7 @@
         </div>
       </div>
 
-      <div class="split">
+      <div class="split advanced-only">
         <div class="field">
           <label for="feeInput">수수료 bps</label>
           <input id="feeInput" type="number" min="0" step="1" value="10">
@@ -108,7 +137,7 @@
         </div>
       </div>
 
-      <div class="risk-grid">
+      <div class="risk-grid advanced-only">
         <label>종목당 최대<input id="riskMaxPosition" type="number" step="0.01"></label>
         <label>전체 투자 최대<input id="riskMaxGross" type="number" step="0.01"></label>
         <label>남겨둘 현금<input id="riskMinCash" type="number" step="0.01"></label>
@@ -119,7 +148,7 @@
         <label>급변동 축소<input id="riskVolScale" type="number" step="0.01"></label>
       </div>
 
-      <label class="checkline">
+      <label class="checkline advanced-only">
         <input id="riskAllowShort" type="checkbox">
         하락장 베팅 허용
       </label>
@@ -150,6 +179,7 @@
       </div>
 
       <div class="tab-panel active" id="tab-backtest">
+        <div class="result-guide" id="resultGuide"></div>
         <div class="metrics" id="metricsGrid"></div>
         <canvas id="equityCanvas" width="900" height="260"></canvas>
         <div class="table-wrap">

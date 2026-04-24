@@ -126,7 +126,9 @@ def build_bootstrap_payload(project_root: Path) -> dict:
         "strategies": [
             {
                 "name": name,
+                "label": friendly_strategy_name(name),
                 "description": getattr(strategy_type, "description", ""),
+                "plainSummary": plain_strategy_summary(name),
                 "params": strategy_param_schema(name),
             }
             for name, strategy_type in sorted(STRATEGIES.items())
@@ -138,6 +140,7 @@ def build_bootstrap_payload(project_root: Path) -> dict:
             "equity": ["SPY", "QQQ", "TLT", "GLD"],
         },
         "defaultCompareStrategies": default_compare_strategies(),
+        "starterProfiles": starter_profiles(),
         "configs": list_configs(project_root),
         "reports": list_reports(project_root),
     }
@@ -470,6 +473,41 @@ def default_compare_strategies() -> list[str]:
         "volatility_breakout",
         "trend_following",
         "vol_scaled_momentum",
+    ]
+
+
+def starter_profiles() -> list[dict]:
+    return [
+        {
+            "id": "beginner_crypto",
+            "label": "코인 기본 연습",
+            "source": "synthetic",
+            "symbols": ["BTC/USDT", "ETH/USDT", "SOL/USDT"],
+            "strategy": "momentum_rotation",
+            "initialCapital": 1000,
+            "rows": 500,
+            "feeBps": 10,
+            "slippageBps": 5,
+            "compareStrategies": default_compare_strategies(),
+        },
+        {
+            "id": "steady_etf",
+            "label": "ETF 안정 연습",
+            "source": "synthetic",
+            "symbols": ["SPY", "QQQ", "TLT", "GLD"],
+            "strategy": "inverse_volatility",
+            "initialCapital": 1000,
+            "rows": 500,
+            "feeBps": 1,
+            "slippageBps": 2,
+            "compareStrategies": [
+                "inverse_volatility",
+                "equal_weight_rebalance",
+                "trend_following",
+                "sma_crossover",
+                "momentum_rotation",
+            ],
+        },
     ]
 
 
