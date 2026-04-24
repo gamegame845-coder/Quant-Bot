@@ -23,6 +23,8 @@
       <button class="ghost" id="starterBtn" type="button">추천값 적용</button>
       <button class="ghost" id="refreshBtn" type="button">새로고침</button>
       <button class="secondary" id="compareBtn" type="button">전략 비교</button>
+      <button class="secondary" id="autoStartBtn" type="button">자동운용 시작</button>
+      <button class="danger" id="autoStopBtn" type="button">긴급 정지</button>
       <button class="primary" id="runBtn" type="button">백테스트 실행</button>
     </div>
   </header>
@@ -173,6 +175,7 @@
         <div class="tabs" id="resultTabs">
           <button type="button" data-tab="backtest" class="active">단일 결과</button>
           <button type="button" data-tab="compare">전략 비교</button>
+          <button type="button" data-tab="auto">자동운용</button>
           <button type="button" data-tab="paper">페이퍼</button>
           <button type="button" data-tab="reports">리포트</button>
         </div>
@@ -234,6 +237,56 @@
               </tr>
             </thead>
             <tbody id="paperBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="tab-panel" id="tab-auto">
+        <div class="auto-control-bar">
+          <div class="auto-status-card" id="autoStatusCard">
+            <span>자동운용 상태</span>
+            <strong>대기 중</strong>
+            <small>실거래 없이 페이퍼로만 기록합니다.</small>
+          </div>
+          <label>반복 주기(초)<input id="autoIntervalInput" type="number" min="5" step="5" value="30"></label>
+          <label>고를 종목 수<input id="autoTopKInput" type="number" min="1" step="1" value="3"></label>
+          <button class="outline" id="autoTickBtn" type="button">지금 한 번 분석</button>
+          <button class="outline" id="autoResetBtn" type="button">페이퍼 초기화</button>
+        </div>
+
+        <div class="asset-card-grid" id="autoAssetCards"></div>
+
+        <div class="table-wrap compare-table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>순위</th>
+                <th>종목</th>
+                <th>점수</th>
+                <th>목표 비중</th>
+                <th>가격</th>
+                <th>최근 흐름</th>
+                <th>흔들림</th>
+                <th>판단 이유</th>
+              </tr>
+            </thead>
+            <tbody id="autoCandidatesBody"></tbody>
+          </table>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>시간</th>
+                <th>종목</th>
+                <th>방향</th>
+                <th>수량</th>
+                <th>가격</th>
+                <th>금액</th>
+              </tr>
+            </thead>
+            <tbody id="autoTradesBody"></tbody>
           </table>
         </div>
       </div>

@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 96 96">
+  <rect width="96" height="96" rx="20" fill="#ecfdf5"/>
+  <path d="M20 40 48 22l28 18v8H20v-8zM27 54h9v22h-9zM43 54h10v22H43zM60 54h9v22h-9z" fill="#0f766e"/>
+  <text x="48" y="89" text-anchor="middle" font-family="Arial" font-size="13" font-weight="800" fill="#0f766e">TLT</text>
+</svg>

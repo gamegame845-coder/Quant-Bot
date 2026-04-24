@@ -298,6 +298,12 @@ button:disabled {
   background: var(--green);
 }
 
+.danger {
+  border-color: var(--red);
+  color: #ffffff;
+  background: var(--red);
+}
+
 .outline {
   border-color: #a8b3c4;
   color: #263244;
@@ -635,6 +641,89 @@ button:disabled {
   max-height: 360px;
 }
 
+.auto-control-bar {
+  display: grid;
+  grid-template-columns: minmax(220px, 1.4fr) 150px 130px auto auto;
+  gap: 10px;
+  align-items: end;
+  margin-bottom: 14px;
+}
+
+.auto-status-card {
+  border: 1px solid #cfe7dc;
+  border-radius: 8px;
+  padding: 11px;
+  background: linear-gradient(135deg, var(--green-soft), #ffffff);
+  box-shadow: var(--soft-shadow);
+}
+
+.auto-status-card span,
+.auto-status-card small {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.auto-status-card strong {
+  display: block;
+  margin: 4px 0;
+  font-size: 18px;
+}
+
+.auto-status-card.stopped {
+  border-color: #f2d596;
+  background: linear-gradient(135deg, var(--amber-soft), #ffffff);
+}
+
+.auto-status-card.danger-state {
+  border-color: #e2aaa5;
+  background: linear-gradient(135deg, var(--red-soft), #ffffff);
+}
+
+.asset-card-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(150px, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.asset-card {
+  display: grid;
+  grid-template-columns: 44px 1fr;
+  gap: 10px;
+  align-items: center;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px;
+  background: #ffffff;
+  box-shadow: var(--soft-shadow);
+}
+
+.asset-card img,
+.symbol-cell img {
+  width: 38px;
+  height: 38px;
+  border-radius: 8px;
+  object-fit: cover;
+}
+
+.asset-card strong,
+.asset-card span {
+  display: block;
+}
+
+.asset-card span {
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.symbol-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
 table {
   width: 100%;
   border-collapse: collapse;
@@ -706,6 +795,142 @@ tr:last-child td {
 
 .hidden {
   display: none;
+}
+
+/* Premium dashboard polish */
+:root {
+  --line-strong: #c7d0df;
+  --inner: inset 0 1px 0 rgba(255, 255, 255, 0.72);
+}
+
+body {
+  background:
+    radial-gradient(circle at top left, rgba(37, 99, 235, 0.12), transparent 320px),
+    linear-gradient(180deg, rgba(15, 118, 110, 0.06), rgba(255, 255, 255, 0) 420px),
+    var(--bg);
+}
+
+.topbar {
+  background: rgba(255, 255, 255, 0.9);
+  box-shadow: 0 10px 28px rgba(23, 32, 51, 0.08);
+}
+
+.panel,
+.starter-step,
+.starter-actions,
+.metric,
+.summary-card,
+.guide-card,
+.asset-card,
+.auto-status-card,
+.risk-meter,
+.compare-box,
+.table-wrap,
+#equityCanvas,
+#compareCanvas {
+  border-radius: 10px;
+}
+
+.panel {
+  backdrop-filter: blur(8px);
+  transition: border-color 180ms ease, box-shadow 180ms ease, transform 180ms ease;
+}
+
+.panel:hover {
+  border-color: var(--line-strong);
+  box-shadow: 0 20px 46px rgba(23, 32, 51, 0.12);
+}
+
+.results-panel .panel-head {
+  background: linear-gradient(180deg, #ffffff, #fbfcff);
+}
+
+button,
+input,
+select,
+.mode-toggle,
+.segmented,
+.strategy-check,
+.brand-mark,
+.asset-card img,
+.symbol-cell img {
+  border-radius: 8px;
+}
+
+.primary {
+  background: linear-gradient(180deg, #3b76f6, var(--blue));
+  box-shadow: 0 10px 22px rgba(37, 99, 235, 0.22);
+}
+
+.secondary {
+  background: linear-gradient(180deg, #1f9a63, var(--green));
+  box-shadow: 0 10px 22px rgba(24, 134, 83, 0.2);
+}
+
+.danger {
+  background: linear-gradient(180deg, #d9574c, var(--red));
+  box-shadow: 0 10px 22px rgba(194, 65, 53, 0.18);
+}
+
+.tabs {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 3px;
+  background: #f5f7fb;
+}
+
+.tabs button {
+  border: 0;
+  box-shadow: none;
+}
+
+.tabs button.active {
+  border-radius: 8px;
+  box-shadow: 0 6px 14px rgba(37, 99, 235, 0.13);
+}
+
+.metric,
+.summary-card,
+.asset-card {
+  transition: transform 160ms ease, border-color 160ms ease, box-shadow 160ms ease;
+}
+
+.metric:hover,
+.summary-card:hover,
+.asset-card:hover {
+  transform: translateY(-1px);
+  border-color: var(--line-strong);
+}
+
+.strategy-check:hover {
+  border-color: #c7d7ef;
+  background: #f8fbff;
+}
+
+.strategy-check:has(input:checked) {
+  border-color: #9bbcf9;
+  background: var(--blue-soft);
+}
+
+.table-wrap {
+  box-shadow: var(--inner);
+}
+
+th,
+td {
+  padding: 9px 11px;
+}
+
+th {
+  background: #f6f8fc;
+}
+
+tbody tr {
+  transition: background 140ms ease;
+}
+
+tbody tr:hover {
+  background: #f8fbff;
 }
 
 @keyframes riseIn {
@@ -788,6 +1013,8 @@ tr:last-child td {
 
   .layout,
   .starter-strip,
+  .auto-control-bar,
+  .asset-card-grid,
   .split,
   .param-grid,
   .risk-grid,

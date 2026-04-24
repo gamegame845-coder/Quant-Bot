@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import json
 import mimetypes
+import threading
 from dataclasses import asdict
 from datetime import UTC, datetime
 from http import HTTPStatus
@@ -10,6 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+from quantbot.auto_trader import AutoTradeConfig, PaperAutoTrader, asset_image_path
 from quantbot.backtester import Backtester, BacktestResult
 from quantbot.config import BacktestConfig, load_backtest_config
 from quantbot.data import CcxtOhlcvSource, CsvDataSource, SyntheticDataSource, YahooFinanceSource
@@ -19,6 +21,8 @@ from quantbot.risk import RiskConfig, RiskManager
 from quantbot.strategies import STRATEGIES, create_strategy
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
+AUTO_SESSIONS: dict[str, PaperAutoTrader] = {}
+AUTO_SESSIONS_LOCK = threading.RLock()
 
 
 def main() -> None:
@@ -54,6 +58,9 @@ def create_handler(project_root: Path):
                     name = query.get("name", [""])[0]
                     self._send_json(read_report(project_root, name))
                     return
+                if parsed.path == "/api/auto/status":
+                    self._send_json(get_auto_session(project_root).status())
+                    return
                 self._serve_static(parsed.path)
             except Exception as exc:
                 self._send_error(exc)
@@ -70,6 +77,18 @@ def create_handler(project_root: Path):
                     return
                 if parsed.path == "/api/paper-plan":
                     self._send_json(run_dashboard_paper_plan(payload, project_root))
+                    return
+                if parsed.path == "/api/auto/start":
+                    self._send_json(start_auto_trader(payload, project_root))
+                    return
+                if parsed.path == "/api/auto/tick":
+                    self._send_json(tick_auto_trader(payload, project_root))
+                    return
+                if parsed.path == "/api/auto/stop":
+                    self._send_json(stop_auto_trader(payload, project_root))
+                    return
+                if parsed.path == "/api/auto/reset":
+                    self._send_json(reset_auto_trader(payload, project_root))
                     return
                 self._send_json({"error": "Not found"}, status=HTTPStatus.NOT_FOUND)
             except Exception as exc:
@@ -141,9 +160,65 @@ def build_bootstrap_payload(project_root: Path) -> dict:
         },
         "defaultCompareStrategies": default_compare_strategies(),
         "starterProfiles": starter_profiles(),
+        "assetImages": {symbol: asset_image_path(symbol) for symbol in bootstrap_symbols()},
         "configs": list_configs(project_root),
         "reports": list_reports(project_root),
     }
+
+
+def get_auto_session(project_root: Path) -> PaperAutoTrader:
+    key = str(project_root.resolve())
+    with AUTO_SESSIONS_LOCK:
+        if key not in AUTO_SESSIONS:
+            AUTO_SESSIONS[key] = PaperAutoTrader(project_root / "reports" / "auto_paper_state.json")
+        return AUTO_SESSIONS[key]
+
+
+def start_auto_trader(payload: dict, project_root: Path) -> dict:
+    session = get_auto_session(project_root)
+    config = AutoTradeConfig.from_payload(payload)
+    return session.start(config)
+
+
+def tick_auto_trader(payload: dict, project_root: Path) -> dict:
+    session = get_auto_session(project_root)
+    if payload:
+        try:
+            session.configure(AutoTradeConfig.from_payload(payload))
+        except RuntimeError:
+            pass
+    return session.run_once()
+
+
+def stop_auto_trader(payload: dict, project_root: Path) -> dict:
+    return get_auto_session(project_root).stop(emergency=bool(payload.get("emergency", False)))
+
+
+def reset_auto_trader(payload: dict, project_root: Path) -> dict:
+    config = AutoTradeConfig.from_payload(payload) if payload else None
+    return get_auto_session(project_root).reset(config)
+
+
+def bootstrap_symbols() -> list[str]:
+    return [
+        "BTC/USDT",
+        "ETH/USDT",
+        "SOL/USDT",
+        "BNB/USDT",
+        "XRP/USDT",
+        "ADA/USDT",
+        "DOGE/USDT",
+        "AVAX/USDT",
+        "LINK/USDT",
+        "SPY",
+        "QQQ",
+        "TLT",
+        "GLD",
+        "IWM",
+        "XLK",
+        "XLF",
+        "XLE",
+    ]
 
 
 def list_configs(project_root: Path) -> list[str]:

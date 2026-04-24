@@ -15,12 +15,22 @@ const elements = {
   status: $("#statusLine"),
   run: $("#runBtn"),
   compare: $("#compareBtn"),
+  autoStart: $("#autoStartBtn"),
+  autoStop: $("#autoStopBtn"),
   refresh: $("#refreshBtn"),
   beginnerMode: $("#beginnerModeInput"),
   starter: $("#starterBtn"),
   starterCompare: $("#starterCompareBtn"),
   starterProfile: $("#starterProfileSelect"),
   paperPlan: $("#paperPlanBtn"),
+  autoTick: $("#autoTickBtn"),
+  autoReset: $("#autoResetBtn"),
+  autoInterval: $("#autoIntervalInput"),
+  autoTopK: $("#autoTopKInput"),
+  autoStatus: $("#autoStatusCard"),
+  autoAssetCards: $("#autoAssetCards"),
+  autoCandidates: $("#autoCandidatesBody"),
+  autoTrades: $("#autoTradesBody"),
   saveLedger: $("#saveLedgerInput"),
   config: $("#configSelect"),
   strategy: $("#strategySelect"),
@@ -79,6 +89,10 @@ function wireEvents() {
   });
   elements.run.addEventListener("click", runBacktest);
   elements.compare.addEventListener("click", runCompare);
+  elements.autoStart.addEventListener("click", startAutoTrading);
+  elements.autoStop.addEventListener("click", stopAutoTrading);
+  elements.autoTick.addEventListener("click", tickAutoTrading);
+  elements.autoReset.addEventListener("click", resetAutoTrading);
   elements.paperPlan.addEventListener("click", runPaperPlan);
   elements.strategy.addEventListener("change", renderParams);
   elements.config.addEventListener("change", syncConfigMode);
@@ -124,6 +138,7 @@ async function loadBootstrap() {
   renderReports(data.reports || []);
   toggleBeginnerMode();
   renderEmptyState();
+  await loadAutoStatus(false);
   setStatus("대기 중");
 }
 
@@ -283,6 +298,9 @@ function renderEmptyState() {
   elements.trades.innerHTML = `<tr><td colspan="6">거래 없음</td></tr>`;
   elements.paper.innerHTML = `<tr><td colspan="5">주문 없음</td></tr>`;
   elements.compareBody.innerHTML = `<tr><td colspan="8">비교 결과 없음</td></tr>`;
+  elements.autoCandidates.innerHTML = `<tr><td colspan="8">자동운용 분석 대기 중</td></tr>`;
+  elements.autoTrades.innerHTML = `<tr><td colspan="6">페이퍼 주문 없음</td></tr>`;
+  elements.autoAssetCards.innerHTML = "";
   elements.compareSummary.innerHTML = "";
   drawEquity([]);
   drawCompare([]);
@@ -333,6 +351,159 @@ async function runPaperPlan() {
     showToast(data.saved ? `장부 저장: ${data.ledger}` : "페이퍼 주문 계산 완료");
     setStatus("페이퍼 대기 중");
   });
+}
+
+async function loadAutoStatus(showErrors = true) {
+  try {
+    const data = await request("/api/auto/status");
+    renderAutoStatus(data);
+  } catch (error) {
+    if (showErrors) showToast(error.message, true);
+  }
+}
+
+async function startAutoTrading() {
+  await withBusy(elements.autoStart, "시작 중", async () => {
+    const data = await request("/api/auto/start", {
+      method: "POST",
+      body: JSON.stringify(buildAutoPayload()),
+    });
+    renderAutoStatus(data);
+    switchTab("auto");
+    showToast("페이퍼 자동운용을 시작했습니다");
+    setStatus("자동운용 실행 중");
+  });
+}
+
+async function stopAutoTrading() {
+  await withBusy(elements.autoStop, "정지 중", async () => {
+    const data = await request("/api/auto/stop", {
+      method: "POST",
+      body: JSON.stringify({ emergency: true }),
+    });
+    renderAutoStatus(data);
+    switchTab("auto");
+    showToast("긴급 정지했습니다");
+    setStatus("자동운용 정지");
+  });
+}
+
+async function tickAutoTrading() {
+  await withBusy(elements.autoTick, "분석 중", async () => {
+    const data = await request("/api/auto/tick", {
+      method: "POST",
+      body: JSON.stringify(buildAutoPayload()),
+    });
+    renderAutoStatus(data);
+    switchTab("auto");
+    showToast("한 번 분석을 완료했습니다");
+  });
+}
+
+async function resetAutoTrading() {
+  await withBusy(elements.autoReset, "초기화 중", async () => {
+    const data = await request("/api/auto/reset", {
+      method: "POST",
+      body: JSON.stringify(buildAutoPayload()),
+    });
+    renderAutoStatus(data);
+    switchTab("auto");
+    showToast("페이퍼 자동운용 장부를 초기화했습니다");
+  });
+}
+
+function buildAutoPayload() {
+  const payload = buildPayload();
+  payload.topK = Number(elements.autoTopK.value || 3);
+  payload.intervalSeconds = Number(elements.autoInterval.value || 30);
+  return payload;
+}
+
+function renderAutoStatus(data) {
+  renderAutoStatusCard(data);
+  renderAutoAssets(data);
+  renderAutoCandidates(data.candidates || []);
+  renderAutoTrades(data.trades || []);
+}
+
+function renderAutoStatusCard(data) {
+  const state = data.emergencyStop ? "긴급 정지" : data.running ? "자동운용 중" : "대기 중";
+  elements.autoStatus.classList.toggle("danger-state", Boolean(data.emergencyStop));
+  elements.autoStatus.classList.toggle("stopped", !data.running && !data.emergencyStop);
+  elements.autoStatus.innerHTML = `
+    <span>자동운용 상태</span>
+    <strong>${state}</strong>
+    <small>평가금액 ${formatMoney(data.equity)} · 현금 ${formatMoney(data.cash)} · ${data.cycleCount || 0}회 분석</small>
+  `;
+  if (data.config) {
+    elements.autoInterval.value = data.config.intervalSeconds || elements.autoInterval.value;
+    elements.autoTopK.value = data.config.topK || elements.autoTopK.value;
+  }
+}
+
+function renderAutoAssets(data) {
+  const selected = (data.candidates || []).filter((item) => item.targetWeight > 0).slice(0, 6);
+  const rows = selected.length ? selected : (data.candidates || []).slice(0, 6);
+  elements.autoAssetCards.innerHTML = "";
+  if (!rows.length) {
+    elements.autoAssetCards.innerHTML = `<div class="guide-card"><strong>종목 분석 대기 중</strong><span>지금 한 번 분석을 누르면 후보 종목 이미지와 점수가 표시됩니다.</span></div>`;
+    return;
+  }
+  for (const item of rows) {
+    const card = document.createElement("div");
+    card.className = "asset-card";
+    card.innerHTML = `
+      <img src="${escapeHtml(item.image)}" alt="${escapeHtml(item.symbol)}">
+      <div>
+        <strong>${escapeHtml(item.symbol)}</strong>
+        <span>점수 ${formatNumber(item.score, 1)} · 목표 ${formatPct(item.targetWeight)}</span>
+      </div>
+    `;
+    elements.autoAssetCards.append(card);
+  }
+}
+
+function renderAutoCandidates(candidates) {
+  elements.autoCandidates.innerHTML = "";
+  if (!candidates.length) {
+    elements.autoCandidates.innerHTML = `<tr><td colspan="8">자동운용 분석 대기 중</td></tr>`;
+    return;
+  }
+  candidates.forEach((item, index) => {
+    const row = document.createElement("tr");
+    row.className = item.targetWeight > 0 ? "leader-row" : "";
+    row.innerHTML = `
+      <td>${index + 1}</td>
+      <td><span class="symbol-cell"><img src="${escapeHtml(item.image)}" alt="">${escapeHtml(item.symbol)}</span></td>
+      <td><div class="score-pill">${formatNumber(item.score, 1)}</div></td>
+      <td>${formatPct(item.targetWeight)}</td>
+      <td>${formatMoney(item.price)}</td>
+      <td class="${classFor(item.momentum30d)}">${formatPct(item.momentum30d)}</td>
+      <td>${formatPct(item.volatility)}</td>
+      <td>${escapeHtml(item.reason)}</td>
+    `;
+    elements.autoCandidates.append(row);
+  });
+}
+
+function renderAutoTrades(trades) {
+  elements.autoTrades.innerHTML = "";
+  if (!trades.length) {
+    elements.autoTrades.innerHTML = `<tr><td colspan="6">페이퍼 주문 없음</td></tr>`;
+    return;
+  }
+  for (const trade of trades.slice().reverse()) {
+    const row = document.createElement("tr");
+    row.innerHTML = `
+      <td>${formatTime(trade.timestamp)}</td>
+      <td><span class="symbol-cell"><img src="${escapeHtml(trade.image)}" alt="">${escapeHtml(trade.symbol)}</span></td>
+      <td>${trade.side === "buy" ? "매수" : "매도"}</td>
+      <td>${formatNumber(trade.quantity, 6)}</td>
+      <td>${formatMoney(trade.price)}</td>
+      <td>${formatMoney(trade.notional)}</td>
+    `;
+    elements.autoTrades.append(row);
+  }
 }
 
 function buildPayload() {
@@ -770,3 +941,9 @@ window.addEventListener("resize", () => {
 });
 
 init().catch((error) => showToast(error.message, true));
+
+setInterval(() => {
+  if (document.visibilityState === "visible") {
+    loadAutoStatus(false);
+  }
+}, 5000);

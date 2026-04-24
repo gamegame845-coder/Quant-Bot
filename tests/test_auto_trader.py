@@ -1,0 +1,38 @@
+import unittest
+from pathlib import Path
+
+from quantbot.auto_trader import AutoTradeConfig, PaperAutoTrader, group_bars, score_candidates
+from quantbot.data import SyntheticDataSource
+
+
+class AutoTraderTests(unittest.TestCase):
+    def test_scores_candidates(self):
+        bars = SyntheticDataSource(rows=120).fetch(["BTC/USDT", "ETH/USDT", "SOL/USDT"])
+        candidates = score_candidates(group_bars(bars))
+        self.assertEqual(len(candidates), 3)
+        self.assertGreaterEqual(candidates[0].score, candidates[-1].score)
+        self.assertGreater(candidates[0].price, 0)
+
+    def test_paper_auto_run_once_creates_status(self):
+        state_path = Path("reports/test_auto_state.json")
+        state_path.unlink(missing_ok=True)
+        trader = PaperAutoTrader(
+            state_path,
+            AutoTradeConfig(
+                source="synthetic",
+                symbols=["BTC/USDT", "ETH/USDT", "SOL/USDT"],
+                rows=140,
+                top_k=2,
+                initial_capital=1_000,
+            ),
+        )
+        status = trader.run_once()
+        self.assertGreaterEqual(len(status["candidates"]), 3)
+        self.assertGreater(status["equity"], 0)
+        self.assertEqual(status["cycleCount"], 1)
+        self.assertTrue(state_path.exists())
+        state_path.unlink(missing_ok=True)
+
+
+if __name__ == "__main__":
+    unittest.main()

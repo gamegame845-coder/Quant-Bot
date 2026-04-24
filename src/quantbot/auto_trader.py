@@ -1,0 +1,490 @@
+from __future__ import annotations
+
+import json
+import threading
+import time
+from dataclasses import asdict, dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+
+from quantbot.config import BacktestConfig
+from quantbot.data import CcxtOhlcvSource, CsvDataSource, SyntheticDataSource, YahooFinanceSource
+from quantbot.indicators import max_drawdown, realized_volatility, returns, rsi, sma
+from quantbot.models import Bar, OrderSide, PortfolioSnapshot, Position, Trade
+from quantbot.risk import RiskConfig, RiskManager
+
+
+@dataclass
+class AutoTradeConfig:
+    source: str = "synthetic"
+    symbols: list[str] = field(default_factory=lambda: ["BTC/USDT", "ETH/USDT", "SOL/USDT"])
+    initial_capital: float = 1_000.0
+    rows: int = 260
+    top_k: int = 3
+    interval_seconds: int = 30
+    fee_bps: float = 10.0
+    slippage_bps: float = 5.0
+    csv_path: str | None = None
+    risk: RiskConfig = field(default_factory=RiskConfig.student_default)
+
+    @classmethod
+    def from_payload(cls, payload: dict) -> "AutoTradeConfig":
+        risk_payload = payload.get("risk", {})
+        risk_default = RiskConfig.student_default()
+        symbols = payload.get("symbols", ["BTC/USDT", "ETH/USDT", "SOL/USDT"])
+        if isinstance(symbols, str):
+            symbols = [item.strip() for item in symbols.replace("\n", ",").split(",") if item.strip()]
+        return cls(
+            source=str(payload.get("source", "synthetic")),
+            symbols=[str(symbol).strip() for symbol in symbols if str(symbol).strip()],
+            initial_capital=float(payload.get("initialCapital", payload.get("initial_capital", 1_000.0))),
+            rows=int(payload.get("rows", 260)),
+            top_k=max(1, int(payload.get("topK", payload.get("top_k", 3)))),
+            interval_seconds=max(5, int(payload.get("intervalSeconds", payload.get("interval_seconds", 30)))),
+            fee_bps=float(payload.get("feeBps", payload.get("fee_bps", 10.0))),
+            slippage_bps=float(payload.get("slippageBps", payload.get("slippage_bps", 5.0))),
+            csv_path=payload.get("csvPath") or payload.get("csv_path"),
+            risk=RiskConfig(
+                max_position_weight=float(risk_payload.get("max_position_weight", risk_default.max_position_weight)),
+                max_gross_exposure=float(risk_payload.get("max_gross_exposure", risk_default.max_gross_exposure)),
+                min_cash_weight=float(risk_payload.get("min_cash_weight", risk_default.min_cash_weight)),
+                max_daily_loss_pct=float(risk_payload.get("max_daily_loss_pct", risk_default.max_daily_loss_pct)),
+                max_drawdown_pct=float(risk_payload.get("max_drawdown_pct", risk_default.max_drawdown_pct)),
+                stop_loss_pct=float(risk_payload.get("stop_loss_pct", risk_default.stop_loss_pct)),
+                take_profit_pct=float(risk_payload.get("take_profit_pct", risk_default.take_profit_pct)),
+                allow_short=False,
+                live_trading_enabled=False,
+                high_volatility_scale=float(risk_payload.get("high_volatility_scale", risk_default.high_volatility_scale)),
+            ),
+        )
+
+
+@dataclass
+class CandidateScore:
+    symbol: str
+    price: float
+    score: float
+    target_weight: float
+    momentum_30d: float
+    trend_gap: float
+    volatility: float
+    drawdown: float
+    rsi: float
+    reason: str
+
+
+class PaperAutoTrader:
+    def __init__(self, state_path: str | Path, config: AutoTradeConfig | None = None):
+        self.state_path = Path(state_path)
+        self.config = config or AutoTradeConfig()
+        self.risk_manager = RiskManager(self.config.risk)
+        self.lock = threading.RLock()
+        self.thread: threading.Thread | None = None
+        self.stop_event = threading.Event()
+        self.running = False
+        self.emergency_stop = False
+        self.cash = self.config.initial_capital
+        self.positions: dict[str, Position] = {}
+        self.trades: list[Trade] = []
+        self.candidates: list[CandidateScore] = []
+        self.cycles: list[dict] = []
+        self.last_prices: dict[str, float] = {}
+        self.cycle_count = 0
+        self.last_run_at: str | None = None
+        self.load()
+
+    def configure(self, config: AutoTradeConfig) -> None:
+        with self.lock:
+            if self.running:
+                raise RuntimeError("자동운용 중에는 설정을 바꿀 수 없습니다. 먼저 정지하세요.")
+            self.config = config
+            self.risk_manager = RiskManager(self.config.risk)
+            if not self.positions and not self.trades:
+                self.cash = config.initial_capital
+            self.save()
+
+    def start(self, config: AutoTradeConfig | None = None) -> dict:
+        with self.lock:
+            if config is not None:
+                self.configure(config)
+            self.emergency_stop = False
+            self.stop_event.clear()
+            if not self.running:
+                self.running = True
+                self.thread = threading.Thread(target=self._loop, name="quantbot-paper-auto", daemon=True)
+                self.thread.start()
+            return self.status()
+
+    def stop(self, emergency: bool = False) -> dict:
+        with self.lock:
+            if emergency:
+                self.emergency_stop = True
+            self.running = False
+            self.stop_event.set()
+            self.save()
+            return self.status()
+
+    def reset(self, config: AutoTradeConfig | None = None) -> dict:
+        with self.lock:
+            self.running = False
+            self.emergency_stop = False
+            self.stop_event.set()
+            if config is not None:
+                self.config = config
+            self.risk_manager = RiskManager(self.config.risk)
+            self.cash = self.config.initial_capital
+            self.positions = {}
+            self.trades = []
+            self.candidates = []
+            self.cycles = []
+            self.last_prices = {}
+            self.cycle_count = 0
+            self.last_run_at = None
+            self.save()
+            return self.status()
+
+    def run_once(self) -> dict:
+        with self.lock:
+            if self.emergency_stop:
+                self._record_cycle("긴급 정지 상태라 분석을 건너뜁니다.", [])
+                self.save()
+                return self.status()
+            bars = self._fetch_bars()
+            grouped = group_bars(bars)
+            latest_prices = {symbol: values[-1].close for symbol, values in grouped.items() if values}
+            self.last_prices.update(latest_prices)
+            self.candidates = score_candidates(grouped)
+            targets = self._build_targets(self.candidates)
+            orders = self._rebalance(targets, latest_prices)
+            selected = [item.symbol for item in self.candidates if item.target_weight > 0]
+            note = f"{len(self.candidates)}개 종목 분석, {len(selected)}개 선택, {len(orders)}개 주문"
+            self._record_cycle(note, orders)
+            self.cycle_count += 1
+            self.last_run_at = datetime.now(tz=UTC).isoformat()
+            self.save()
+            return self.status()
+
+    def status(self) -> dict:
+        with self.lock:
+            equity = self._equity(self.last_prices)
+            return {
+                "running": self.running,
+                "emergencyStop": self.emergency_stop,
+                "cash": self.cash,
+                "equity": equity,
+                "cycleCount": self.cycle_count,
+                "lastRunAt": self.last_run_at,
+                "config": serialize_auto_config(self.config),
+                "positions": [
+                    {
+                        "symbol": symbol,
+                        "quantity": position.quantity,
+                        "avgPrice": position.avg_price,
+                        "price": self.last_prices.get(symbol, position.avg_price),
+                        "value": position.quantity * self.last_prices.get(symbol, position.avg_price),
+                        "image": asset_image_path(symbol),
+                    }
+                    for symbol, position in sorted(self.positions.items())
+                    if not position.is_flat
+                ],
+                "candidates": [
+                    {
+                        "symbol": item.symbol,
+                        "price": item.price,
+                        "score": item.score,
+                        "targetWeight": item.target_weight,
+                        "momentum30d": item.momentum_30d,
+                        "trendGap": item.trend_gap,
+                        "volatility": item.volatility,
+                        "drawdown": item.drawdown,
+                        "rsi": item.rsi,
+                        "reason": item.reason,
+                        "image": asset_image_path(item.symbol),
+                    }
+                    for item in self.candidates
+                ],
+                "trades": [serialize_trade(trade) for trade in self.trades[-30:]],
+                "cycles": self.cycles[-20:],
+            }
+
+    def load(self) -> None:
+        if not self.state_path.exists():
+            return
+        try:
+            payload = json.loads(self.state_path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            return
+        config_payload = payload.get("config")
+        if config_payload:
+            self.config = AutoTradeConfig.from_payload(config_payload)
+            self.risk_manager = RiskManager(self.config.risk)
+        self.cash = float(payload.get("cash", self.config.initial_capital))
+        self.positions = {
+            symbol: Position(symbol=symbol, quantity=float(row.get("quantity", 0.0)), avg_price=float(row.get("avgPrice", 0.0)))
+            for symbol, row in payload.get("positions", {}).items()
+        }
+        self.last_prices = {symbol: float(price) for symbol, price in payload.get("lastPrices", {}).items()}
+        self.trades = [trade_from_payload(row) for row in payload.get("trades", [])]
+        self.cycles = list(payload.get("cycles", []))
+        self.cycle_count = int(payload.get("cycleCount", 0))
+        self.last_run_at = payload.get("lastRunAt")
+        self.emergency_stop = bool(payload.get("emergencyStop", False))
+
+    def save(self) -> None:
+        self.state_path.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "config": serialize_auto_config(self.config),
+            "cash": self.cash,
+            "positions": {
+                symbol: {"quantity": position.quantity, "avgPrice": position.avg_price}
+                for symbol, position in self.positions.items()
+            },
+            "lastPrices": self.last_prices,
+            "trades": [serialize_trade(trade) for trade in self.trades],
+            "cycles": self.cycles[-100:],
+            "cycleCount": self.cycle_count,
+            "lastRunAt": self.last_run_at,
+            "emergencyStop": self.emergency_stop,
+        }
+        self.state_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    def _loop(self) -> None:
+        while not self.stop_event.is_set():
+            try:
+                self.run_once()
+            except Exception as exc:
+                with self.lock:
+                    self._record_cycle(f"오류: {exc}", [])
+                    self.save()
+            if self.stop_event.wait(self.config.interval_seconds):
+                break
+        with self.lock:
+            self.running = False
+            self.save()
+
+    def _fetch_bars(self) -> list[Bar]:
+        rows = self.config.rows + self.cycle_count if self.config.source == "synthetic" else self.config.rows
+        if self.config.source == "synthetic":
+            return SyntheticDataSource(rows=rows).fetch(self.config.symbols)
+        if self.config.source == "csv":
+            if not self.config.csv_path:
+                raise ValueError("CSV 경로가 필요합니다.")
+            return CsvDataSource(self.config.csv_path).fetch(self.config.symbols)
+        if self.config.source == "yahoo":
+            return YahooFinanceSource().fetch(self.config.symbols)
+        if self.config.source == "ccxt":
+            return CcxtOhlcvSource(limit=self.config.rows).fetch(self.config.symbols)
+        raise ValueError(f"알 수 없는 데이터 소스: {self.config.source}")
+
+    def _build_targets(self, candidates: list[CandidateScore]) -> dict[str, float]:
+        selected = [item for item in sorted(candidates, key=lambda row: row.score, reverse=True)[: self.config.top_k] if item.score >= 35]
+        total_score = sum(max(0.0, item.score) for item in selected)
+        raw_targets = {item.symbol: 0.0 for item in candidates}
+        if total_score > 0:
+            investable = min(self.config.risk.max_gross_exposure, 1.0 - self.config.risk.min_cash_weight)
+            for item in selected:
+                raw_targets[item.symbol] = investable * item.score / total_score
+        snapshot = PortfolioSnapshot(
+            timestamp=datetime.now(tz=UTC),
+            cash=self.cash,
+            equity=self._equity(self.last_prices),
+            gross_exposure=0.0,
+            net_exposure=0.0,
+            positions={symbol: position.quantity for symbol, position in self.positions.items()},
+            prices=self.last_prices,
+        )
+        vol_map = {item.symbol: item.volatility for item in candidates}
+        targets = self.risk_manager.filter_targets(raw_targets, self.positions, snapshot, vol_map)
+        for item in candidates:
+            item.target_weight = targets.get(item.symbol, 0.0)
+        return targets
+
+    def _rebalance(self, targets: dict[str, float], prices: dict[str, float]) -> list[Trade]:
+        orders = []
+        equity = self._equity(prices)
+        for symbol, target_weight in sorted(targets.items()):
+            price = prices.get(symbol)
+            if price is None or price <= 0:
+                continue
+            position = self.positions.setdefault(symbol, Position(symbol=symbol))
+            current_value = position.market_value(price)
+            target_value = equity * target_weight
+            delta_value = target_value - current_value
+            if abs(delta_value) < max(2.0, equity * 0.002):
+                continue
+            side = OrderSide.BUY if delta_value > 0 else OrderSide.SELL
+            execution_price = self._execution_price(price, side)
+            quantity = abs(delta_value) / execution_price
+            notional = quantity * execution_price
+            fee = notional * self.config.fee_bps / 10_000.0
+            if side == OrderSide.BUY and notional + fee > self.cash:
+                notional = max(0.0, self.cash / (1.0 + self.config.fee_bps / 10_000.0))
+                quantity = notional / execution_price if execution_price else 0.0
+                fee = notional * self.config.fee_bps / 10_000.0
+                if quantity <= 0:
+                    continue
+            if side == OrderSide.BUY:
+                old_value = position.quantity * position.avg_price
+                position.quantity += quantity
+                position.avg_price = (old_value + notional) / position.quantity if position.quantity else 0.0
+                self.cash -= notional + fee
+            else:
+                quantity = min(quantity, max(0.0, position.quantity))
+                notional = quantity * execution_price
+                fee = notional * self.config.fee_bps / 10_000.0
+                position.quantity -= quantity
+                self.cash += notional - fee
+                if position.quantity <= 1e-10:
+                    position.quantity = 0.0
+                    position.avg_price = 0.0
+            trade = Trade(
+                timestamp=datetime.now(tz=UTC),
+                symbol=symbol,
+                side=side,
+                quantity=quantity,
+                price=execution_price,
+                fee=fee,
+                slippage=abs(execution_price - price),
+                reason="paper_auto_rebalance",
+            )
+            self.trades.append(trade)
+            orders.append(trade)
+        return orders
+
+    def _execution_price(self, price: float, side: OrderSide) -> float:
+        slip = self.config.slippage_bps / 10_000.0
+        return price * (1.0 + slip) if side == OrderSide.BUY else price * (1.0 - slip)
+
+    def _equity(self, prices: dict[str, float]) -> float:
+        return self.cash + sum(position.market_value(prices.get(symbol, position.avg_price)) for symbol, position in self.positions.items())
+
+    def _record_cycle(self, note: str, orders: list[Trade]) -> None:
+        self.cycles.append(
+            {
+                "timestamp": datetime.now(tz=UTC).isoformat(),
+                "note": note,
+                "orders": len(orders),
+                "equity": self._equity(self.last_prices),
+            }
+        )
+
+
+def score_candidates(grouped: dict[str, list[Bar]]) -> list[CandidateScore]:
+    scores = []
+    for symbol, bars in grouped.items():
+        if len(bars) < 35:
+            continue
+        closes = [bar.close for bar in bars]
+        price = closes[-1]
+        momentum_30d = price / closes[-min(31, len(closes))] - 1.0
+        trend_base = sma(closes, min(50, len(closes)))
+        trend_gap = price / trend_base - 1.0 if trend_base else 0.0
+        vol = realized_volatility(closes, min(20, len(closes) - 1)) or 0.0
+        drawdown = max_drawdown(closes[-min(90, len(closes)) :])
+        rsi_value = rsi(closes, min(14, len(closes) - 1)) or 50.0
+        momentum_score = clamp(50.0 + momentum_30d * 220.0, 0.0, 100.0)
+        trend_score = clamp(50.0 + trend_gap * 300.0, 0.0, 100.0)
+        vol_score = clamp(100.0 - vol * 90.0, 0.0, 100.0)
+        drawdown_score = clamp(100.0 - drawdown * 220.0, 0.0, 100.0)
+        rsi_score = clamp(100.0 - abs(rsi_value - 55.0) * 2.0, 0.0, 100.0)
+        score = (
+            momentum_score * 0.35
+            + trend_score * 0.25
+            + vol_score * 0.18
+            + drawdown_score * 0.12
+            + rsi_score * 0.10
+        )
+        reason = explain_score(momentum_30d, trend_gap, vol, drawdown, rsi_value)
+        scores.append(
+            CandidateScore(
+                symbol=symbol,
+                price=price,
+                score=round(score, 4),
+                target_weight=0.0,
+                momentum_30d=momentum_30d,
+                trend_gap=trend_gap,
+                volatility=vol,
+                drawdown=drawdown,
+                rsi=rsi_value,
+                reason=reason,
+            )
+        )
+    return sorted(scores, key=lambda item: item.score, reverse=True)
+
+
+def explain_score(momentum_30d: float, trend_gap: float, vol: float, drawdown: float, rsi_value: float) -> str:
+    parts = []
+    parts.append("최근 흐름 좋음" if momentum_30d > 0 else "최근 흐름 약함")
+    parts.append("큰 흐름 위" if trend_gap > 0 else "큰 흐름 아래")
+    if vol < 0.45:
+        parts.append("흔들림 낮음")
+    elif vol > 0.8:
+        parts.append("흔들림 큼")
+    if drawdown > 0.12:
+        parts.append("하락폭 주의")
+    if rsi_value > 75:
+        parts.append("과열 주의")
+    elif rsi_value < 35:
+        parts.append("저점권")
+    return ", ".join(parts)
+
+
+def group_bars(bars: list[Bar]) -> dict[str, list[Bar]]:
+    grouped: dict[str, list[Bar]] = {}
+    for bar in bars:
+        grouped.setdefault(bar.symbol, []).append(bar)
+    for values in grouped.values():
+        values.sort(key=lambda bar: bar.timestamp)
+    return grouped
+
+
+def serialize_auto_config(config: AutoTradeConfig) -> dict:
+    return {
+        "source": config.source,
+        "symbols": list(config.symbols),
+        "initialCapital": config.initial_capital,
+        "rows": config.rows,
+        "topK": config.top_k,
+        "intervalSeconds": config.interval_seconds,
+        "feeBps": config.fee_bps,
+        "slippageBps": config.slippage_bps,
+        "csvPath": config.csv_path,
+        "risk": asdict(config.risk),
+    }
+
+
+def serialize_trade(trade: Trade) -> dict:
+    return {
+        "timestamp": trade.timestamp.isoformat(),
+        "symbol": trade.symbol,
+        "side": trade.side.value,
+        "quantity": trade.quantity,
+        "price": trade.price,
+        "fee": trade.fee,
+        "notional": trade.notional,
+        "reason": trade.reason,
+        "image": asset_image_path(trade.symbol),
+    }
+
+
+def trade_from_payload(row: dict) -> Trade:
+    return Trade(
+        timestamp=datetime.fromisoformat(row["timestamp"]),
+        symbol=row["symbol"],
+        side=OrderSide(row["side"]),
+        quantity=float(row["quantity"]),
+        price=float(row["price"]),
+        fee=float(row.get("fee", 0.0)),
+        slippage=0.0,
+        reason=row.get("reason", "paper_auto_rebalance"),
+    )
+
+
+def asset_image_path(symbol: str) -> str:
+    base = symbol.split("/")[0].replace("-", "").replace(".", "").upper()
+    known = {"BTC", "ETH", "SOL", "BNB", "XRP", "ADA", "DOGE", "AVAX", "LINK", "SPY", "QQQ", "TLT", "GLD", "IWM", "XLK", "XLF", "XLE"}
+    return f"/assets/symbols/{base if base in known else 'ASSET'}.svg"
+
+
+def clamp(value: float, low: float, high: float) -> float:
+    return max(low, min(high, value))

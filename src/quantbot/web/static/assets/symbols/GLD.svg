@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 96 96">
+  <rect width="96" height="96" rx="20" fill="#fff8dc"/>
+  <path d="M32 31h32l10 37H22l10-37z" fill="#d4af37"/>
+  <path d="M36 38h24l5 22H31l5-22z" fill="#f2d36b"/>
+  <text x="48" y="84" text-anchor="middle" font-family="Arial" font-size="14" font-weight="800" fill="#7a5a00">GLD</text>
+</svg>
