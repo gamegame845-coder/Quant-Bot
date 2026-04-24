@@ -1808,3 +1808,990 @@ tbody tr:hover {
     overflow: auto;
   }
 }
+
+/* Sapa-inspired interface pass */
+:root {
+  --bg: #f8fafc;
+  --panel: rgba(255, 255, 255, 0.9);
+  --ink: #0f172a;
+  --muted: #64748b;
+  --line: rgba(15, 23, 42, 0.09);
+  --line-strong: rgba(15, 23, 42, 0.16);
+  --blue: #2563eb;
+  --blue-soft: rgba(56, 189, 248, 0.13);
+  --green: #10a66a;
+  --green-soft: rgba(16, 185, 129, 0.12);
+  --amber: #b7791f;
+  --amber-soft: rgba(251, 191, 36, 0.14);
+  --red: #dc4a3d;
+  --red-soft: rgba(248, 113, 113, 0.13);
+  --teal: #0891b2;
+  --surface-soft: rgba(248, 250, 252, 0.78);
+  --surface-glass: rgba(255, 255, 255, 0.86);
+  --shadow: 0 24px 72px rgba(15, 23, 42, 0.09);
+  --soft-shadow: 0 12px 32px rgba(15, 23, 42, 0.075);
+  --sapa-radius-sm: 16px;
+  --sapa-radius-md: 22px;
+  --sapa-radius-lg: 28px;
+  --sapa-radius-xl: 34px;
+  --focus-ring: 0 0 0 3px rgba(56, 189, 248, 0.22);
+}
+
+html {
+  font-synthesis: none;
+}
+
+body {
+  min-height: 100vh;
+  background:
+    linear-gradient(135deg, rgba(56, 189, 248, 0.08), transparent 34%),
+    linear-gradient(225deg, rgba(168, 85, 247, 0.055), transparent 36%),
+    linear-gradient(180deg, #fbfdff 0%, #f2f6ff 44%, #f8fafc 100%);
+  color: var(--ink);
+  font-feature-settings: "tnum" 1;
+  font-weight: 430;
+}
+
+body > * {
+  position: relative;
+  z-index: 1;
+}
+
+.topbar,
+.starter-strip,
+.panel {
+  border: 1px solid rgba(255, 255, 255, 0.74);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.92), rgba(248, 250, 252, 0.86));
+  box-shadow: var(--shadow), inset 0 1px 0 rgba(255, 255, 255, 0.75);
+}
+
+.topbar,
+.starter-strip {
+  backdrop-filter: blur(18px) saturate(150%);
+  -webkit-backdrop-filter: blur(18px) saturate(150%);
+}
+
+.topbar {
+  margin: 14px 16px 0;
+  border-radius: var(--sapa-radius-lg);
+}
+
+.brand-mark {
+  border: 1px solid rgba(255, 255, 255, 0.62);
+  background:
+    linear-gradient(135deg, rgba(56, 189, 248, 0.95), rgba(168, 85, 247, 0.82)),
+    #ffffff;
+  box-shadow: 0 18px 42px rgba(37, 99, 235, 0.2);
+}
+
+h1 {
+  color: #0f172a;
+  letter-spacing: -0.018em;
+}
+
+#statusLine {
+  color: #64748b;
+}
+
+.starter-strip {
+  margin: 14px 16px 0;
+  border-radius: var(--sapa-radius-xl);
+  padding: 14px;
+}
+
+.starter-step,
+.starter-actions,
+.panel,
+.overview-card,
+.info-card,
+.metric,
+.summary-card,
+.guide-card,
+.asset-card,
+.auto-status-card,
+.risk-meter,
+.compare-box,
+.table-wrap,
+#equityCanvas,
+#compareCanvas {
+  border-radius: var(--sapa-radius-md);
+}
+
+.starter-step,
+.starter-actions,
+.overview-card,
+.info-card,
+.metric,
+.summary-card,
+.guide-card,
+.asset-card,
+.auto-status-card,
+.risk-meter,
+.compare-box,
+.table-wrap {
+  border-color: rgba(15, 23, 42, 0.08);
+  background: rgba(255, 255, 255, 0.76);
+  box-shadow: var(--soft-shadow), inset 0 1px 0 rgba(255, 255, 255, 0.72);
+}
+
+.panel {
+  overflow: hidden;
+  border-color: rgba(255, 255, 255, 0.76);
+  backdrop-filter: none;
+}
+
+.panel:hover {
+  box-shadow: 0 28px 84px rgba(15, 23, 42, 0.11), inset 0 1px 0 rgba(255, 255, 255, 0.78);
+}
+
+.panel-head h2,
+.table-title strong {
+  color: #0f172a;
+  letter-spacing: -0.012em;
+}
+
+.results-panel .panel-head {
+  background: rgba(255, 255, 255, 0.64);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+button,
+input,
+select,
+.mode-toggle,
+.input-with-unit,
+.segmented,
+.tabs,
+.strategy-check,
+.compare-basis-card {
+  border-radius: var(--sapa-radius-sm);
+}
+
+button,
+.mode-toggle,
+input,
+select,
+.input-with-unit {
+  border-color: rgba(15, 23, 42, 0.12);
+  background: rgba(255, 255, 255, 0.82);
+}
+
+button {
+  font-weight: 650;
+  letter-spacing: -0.006em;
+}
+
+button:hover {
+  border-color: rgba(15, 23, 42, 0.2);
+  box-shadow: 0 14px 34px rgba(15, 23, 42, 0.1);
+}
+
+.primary,
+.secondary,
+.danger {
+  border-color: rgba(255, 255, 255, 0.28);
+  color: #ffffff;
+}
+
+.primary {
+  background: linear-gradient(135deg, #38bdf8, #2563eb 58%, #7c3aed);
+  box-shadow: 0 18px 46px rgba(37, 99, 235, 0.24);
+}
+
+.secondary {
+  background: linear-gradient(135deg, #10b981, #0891b2);
+  box-shadow: 0 18px 46px rgba(16, 185, 129, 0.22);
+}
+
+.danger {
+  background: linear-gradient(135deg, #f87171, #dc4a3d);
+  box-shadow: 0 18px 46px rgba(220, 74, 61, 0.18);
+}
+
+.outline,
+.ghost {
+  background: rgba(255, 255, 255, 0.72);
+}
+
+.segmented,
+.tabs {
+  gap: 4px;
+  padding: 4px;
+  border-color: rgba(15, 23, 42, 0.08);
+  background: rgba(241, 245, 249, 0.72);
+}
+
+.segmented button,
+.tabs button {
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  box-shadow: none;
+}
+
+.segmented button.active,
+.tabs button.active,
+.strategy-check:has(input:checked) {
+  color: #0f172a;
+  background: linear-gradient(135deg, rgba(56, 189, 248, 0.18), rgba(168, 85, 247, 0.12));
+  box-shadow: 0 10px 26px rgba(15, 23, 42, 0.085);
+}
+
+.risk-meter,
+.guide-card.good,
+.auto-status-card {
+  border-color: rgba(16, 185, 129, 0.18);
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.12), rgba(255, 255, 255, 0.82));
+}
+
+.guide-card.warn,
+.auto-status-card.stopped {
+  border-color: rgba(251, 191, 36, 0.24);
+  background: linear-gradient(135deg, rgba(251, 191, 36, 0.14), rgba(255, 255, 255, 0.82));
+}
+
+.auto-status-card.danger-state {
+  border-color: rgba(248, 113, 113, 0.22);
+  background: linear-gradient(135deg, rgba(248, 113, 113, 0.13), rgba(255, 255, 255, 0.82));
+}
+
+.badge,
+.compare-count-pill,
+.score-pill {
+  border-radius: 999px;
+}
+
+.help-box,
+.compare-basis-card {
+  border-color: rgba(56, 189, 248, 0.18);
+  color: #334155;
+  background: rgba(255, 255, 255, 0.72);
+}
+
+.table-wrap {
+  overflow: auto;
+  background: rgba(255, 255, 255, 0.8);
+}
+
+th {
+  color: #475569;
+  background: rgba(248, 250, 252, 0.96);
+}
+
+tbody tr:nth-child(even) {
+  background: rgba(248, 250, 252, 0.62);
+}
+
+tbody tr:hover {
+  background: rgba(56, 189, 248, 0.09);
+}
+
+#equityCanvas,
+#compareCanvas {
+  border-color: rgba(15, 23, 42, 0.08);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.92), rgba(248, 250, 252, 0.88));
+}
+
+.toast {
+  border-color: rgba(15, 23, 42, 0.12);
+  border-radius: var(--sapa-radius-sm);
+  background: rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(18px) saturate(150%);
+  -webkit-backdrop-filter: blur(18px) saturate(150%);
+}
+
+@media (min-width: 1280px) {
+  .topbar {
+    position: fixed;
+    inset: 12px auto 12px 12px;
+    z-index: 20;
+    display: flex;
+    width: 284px;
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: space-between;
+    margin: 0;
+    padding: 20px;
+    border-radius: var(--sapa-radius-xl);
+  }
+
+  .brand {
+    align-items: flex-start;
+  }
+
+  .brand-mark {
+    flex: 0 0 auto;
+  }
+
+  .top-actions {
+    display: grid;
+    width: 100%;
+    grid-template-columns: 1fr;
+  }
+
+  .top-actions button,
+  .top-actions .mode-toggle {
+    width: 100%;
+  }
+
+  .starter-strip,
+  .layout {
+    margin-left: 308px;
+  }
+
+  .starter-strip {
+    margin-right: 18px;
+    margin-top: 18px;
+  }
+
+  .layout {
+    grid-template-columns: minmax(300px, 360px) minmax(300px, 380px) minmax(540px, 1fr);
+    gap: 18px;
+    padding: 18px 18px 18px 0;
+  }
+}
+
+@media (max-width: 1279px) {
+  .topbar {
+    position: sticky;
+  }
+}
+
+@media (max-width: 760px) {
+  .topbar,
+  .starter-strip {
+    margin: 10px;
+    border-radius: 22px;
+  }
+
+  .layout {
+    padding: 0 10px 10px;
+  }
+
+  .starter-step,
+  .starter-actions,
+  .panel,
+  .overview-card,
+  .info-card,
+  .metric,
+  .summary-card,
+  .guide-card,
+  .asset-card,
+  .auto-status-card,
+  .risk-meter,
+  .compare-box,
+  .table-wrap,
+  #equityCanvas,
+  #compareCanvas {
+    border-radius: 18px;
+  }
+}
+
+/* Motion and depth polish */
+:root {
+  --motion-fast: 160ms;
+  --motion-base: 240ms;
+  --motion-slow: 420ms;
+  --ease-sapa: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-spring-soft: cubic-bezier(0.34, 1.25, 0.64, 1);
+}
+
+@keyframes sapaFloatIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes sapaFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes sapaGlowSweep {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+@keyframes sapaMeterBreath {
+  0%,
+  100% {
+    filter: saturate(1);
+    transform: scaleY(0.94);
+  }
+  50% {
+    filter: saturate(1.2);
+    transform: scaleY(1);
+  }
+}
+
+.topbar,
+.starter-strip,
+.panel,
+.toast {
+  animation: sapaFloatIn var(--motion-slow) var(--ease-sapa) both;
+}
+
+.starter-step,
+.starter-actions,
+.overview-card,
+.info-card,
+.metric,
+.summary-card,
+.guide-card,
+.asset-card,
+.auto-status-card,
+.risk-meter,
+.compare-box,
+.table-wrap,
+#equityCanvas,
+#compareCanvas {
+  animation: sapaFloatIn var(--motion-slow) var(--ease-sapa) both;
+  transition:
+    transform var(--motion-base) var(--ease-spring-soft),
+    box-shadow var(--motion-base) ease,
+    border-color var(--motion-base) ease,
+    background var(--motion-base) ease,
+    opacity var(--motion-base) ease;
+}
+
+.starter-step:nth-child(1) {
+  animation-delay: 20ms;
+}
+
+.starter-step:nth-child(2) {
+  animation-delay: 70ms;
+}
+
+.starter-step:nth-child(3) {
+  animation-delay: 120ms;
+}
+
+.starter-actions {
+  animation-delay: 170ms;
+}
+
+.panel:nth-child(1) {
+  animation-delay: 80ms;
+}
+
+.panel:nth-child(2) {
+  animation-delay: 140ms;
+}
+
+.panel:nth-child(3) {
+  animation-delay: 200ms;
+}
+
+button,
+.mode-toggle,
+input,
+select,
+.input-with-unit,
+.strategy-check,
+.segmented button,
+.tabs button,
+tbody tr,
+.score-pill,
+.badge,
+.compare-count-pill {
+  transition:
+    transform var(--motion-fast) var(--ease-spring-soft),
+    box-shadow var(--motion-base) ease,
+    border-color var(--motion-base) ease,
+    background var(--motion-base) ease,
+    color var(--motion-base) ease,
+    opacity var(--motion-base) ease;
+}
+
+.panel,
+.starter-strip,
+.topbar,
+.starter-step,
+.starter-actions,
+.overview-card,
+.info-card,
+.metric,
+.summary-card,
+.guide-card,
+.asset-card,
+.auto-status-card,
+.risk-meter,
+.compare-box {
+  position: relative;
+}
+
+.panel::after,
+.starter-strip::after,
+.topbar::after,
+.starter-step::after,
+.starter-actions::after,
+.overview-card::after,
+.info-card::after,
+.metric::after,
+.summary-card::after,
+.guide-card::after,
+.asset-card::after,
+.auto-status-card::after,
+.risk-meter::after,
+.compare-box::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.36), transparent 36%);
+  opacity: 0.5;
+}
+
+.panel:hover,
+.starter-step:hover,
+.starter-actions:hover,
+.overview-card:hover,
+.info-card:hover,
+.metric:hover,
+.summary-card:hover,
+.asset-card:hover,
+.auto-status-card:hover,
+.risk-meter:hover,
+.compare-box:hover {
+  transform: translate3d(0, -2px, 0);
+  border-color: rgba(56, 189, 248, 0.22);
+  box-shadow: 0 30px 78px rgba(15, 23, 42, 0.13), inset 0 1px 0 rgba(255, 255, 255, 0.82);
+}
+
+button:hover,
+.segmented button:hover,
+.tabs button:hover,
+.mode-toggle:hover {
+  transform: translateY(-2px);
+}
+
+button:active,
+.segmented button:active,
+.tabs button:active {
+  transform: translateY(0);
+  transition-duration: 80ms;
+}
+
+.primary,
+.secondary,
+.danger,
+.mini-meter i,
+.meter-bars span,
+.score-pill {
+  background-size: 220% 220%;
+  animation: sapaGlowSweep 5.6s ease infinite;
+}
+
+.meter-bars span {
+  animation: sapaMeterBreath 1.8s ease-in-out infinite, sapaGlowSweep 5.6s ease infinite;
+}
+
+.meter-bars span:nth-child(2) {
+  animation-delay: 120ms, 0ms;
+}
+
+.meter-bars span:nth-child(3) {
+  animation-delay: 240ms, 0ms;
+}
+
+.meter-bars span:nth-child(4) {
+  animation-delay: 360ms, 0ms;
+}
+
+tbody tr {
+  animation: sapaFadeIn 260ms ease both;
+}
+
+.strategy-checks {
+  gap: 8px;
+  align-content: start;
+}
+
+.strategy-check {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  align-items: center;
+  width: 100%;
+  height: 58px;
+  min-height: 58px;
+  max-height: 58px;
+  padding: 8px 10px;
+  overflow: hidden;
+  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.055), inset 0 1px 0 rgba(255, 255, 255, 0.72);
+}
+
+.strategy-check:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 16px 34px rgba(15, 23, 42, 0.09), inset 0 1px 0 rgba(255, 255, 255, 0.78);
+}
+
+.strategy-check input {
+  width: 18px;
+  height: 18px;
+  min-width: 18px;
+  min-height: 18px;
+  margin: 0;
+  flex: 0 0 18px;
+  accent-color: #2563eb;
+}
+
+.strategy-check span {
+  display: grid;
+  min-width: 0;
+  max-height: 42px;
+  align-content: center;
+  gap: 2px;
+  overflow: hidden;
+  color: #0f172a;
+  font-size: 12px;
+  line-height: 1.2;
+}
+
+.strategy-check small {
+  min-width: 0;
+  overflow: hidden;
+  color: #64748b;
+  font-size: 11px;
+  line-height: 1.25;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  -webkit-line-clamp: 1;
+}
+
+.strategy-check:has(input:checked) {
+  border-color: rgba(56, 189, 248, 0.34);
+  box-shadow: 0 16px 36px rgba(37, 99, 235, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.82);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .topbar,
+  .starter-strip,
+  .panel,
+  .toast,
+  .starter-step,
+  .starter-actions,
+  .overview-card,
+  .info-card,
+  .metric,
+  .summary-card,
+  .guide-card,
+  .asset-card,
+  .auto-status-card,
+  .risk-meter,
+  .compare-box,
+  .table-wrap,
+  #equityCanvas,
+  #compareCanvas,
+  .primary,
+  .secondary,
+  .danger,
+  .mini-meter i,
+  .meter-bars span,
+  .score-pill,
+  tbody tr {
+    animation: none !important;
+  }
+
+  .panel:hover,
+  .starter-step:hover,
+  .starter-actions:hover,
+  .overview-card:hover,
+  .info-card:hover,
+  .metric:hover,
+  .summary-card:hover,
+  .asset-card:hover,
+  .auto-status-card:hover,
+  .risk-meter:hover,
+  .compare-box:hover,
+  button:hover,
+  .segmented button:hover,
+  .tabs button:hover,
+  .mode-toggle:hover,
+  .strategy-check:hover {
+    transform: none;
+  }
+}
+
+/* Layout and text overflow correction */
+.topbar {
+  position: sticky;
+  inset: auto;
+  top: 12px;
+  z-index: 20;
+  display: flex;
+  width: auto;
+  max-width: none;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  margin: 14px 16px 0;
+  padding: 16px 20px;
+}
+
+.brand {
+  min-width: 0;
+  align-items: center;
+}
+
+.brand > div:last-child {
+  min-width: 0;
+}
+
+.top-actions {
+  width: auto;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.top-actions button,
+.top-actions .mode-toggle {
+  width: auto;
+}
+
+.starter-strip,
+.layout {
+  margin-left: 0;
+}
+
+.starter-strip {
+  margin: 14px 16px 0;
+}
+
+.layout {
+  padding: 16px;
+}
+
+button,
+.mode-toggle,
+.field-help,
+.source-note,
+.help-box,
+.overview-card small,
+.info-card small,
+.summary-card small,
+.guide-card span,
+.asset-card span,
+.auto-status-card small,
+.table-title span,
+.subtext,
+.compare-basis-card,
+.strategy-check,
+.strategy-check span,
+.strategy-check small {
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+  word-break: keep-all;
+  white-space: normal;
+}
+
+button,
+.mode-toggle {
+  min-width: 0;
+  height: auto;
+  line-height: 1.35;
+}
+
+.segmented button,
+.tabs button,
+.compare-actions button,
+.auto-actions button,
+.panel-actions button,
+.top-actions button {
+  min-height: 40px;
+  padding-block: 8px;
+}
+
+.panel,
+.controls-panel,
+.risk-panel,
+.starter-step,
+.starter-actions,
+.overview-card,
+.info-card,
+.metric,
+.summary-card,
+.guide-card,
+.asset-card,
+.auto-status-card,
+.risk-meter,
+.compare-box {
+  overflow: visible;
+}
+
+.results-panel,
+.table-wrap,
+.input-with-unit,
+.segmented,
+.tabs,
+.mini-meter {
+  overflow: hidden;
+}
+
+.table-wrap {
+  overflow-x: auto;
+  overflow-y: auto;
+}
+
+.compare-table-wrap {
+  overflow: visible;
+}
+
+.compare-table-wrap td,
+.compare-table-wrap th {
+  white-space: normal;
+}
+
+.strategy-checks {
+  overflow: visible;
+}
+
+.strategy-check {
+  grid-template-columns: 18px minmax(0, 1fr);
+  align-items: start;
+  height: auto;
+  min-height: 68px;
+  max-height: none;
+  padding: 10px 12px;
+}
+
+.strategy-check input {
+  width: 18px;
+  height: 18px;
+  min-width: 18px;
+  min-height: 18px;
+  margin-top: 2px;
+}
+
+.strategy-check span {
+  max-height: none;
+  align-content: start;
+  gap: 3px;
+  font-size: 12.5px;
+  line-height: 1.28;
+}
+
+.strategy-check small,
+.asset-card span,
+.subtext {
+  display: block;
+  -webkit-box-orient: initial;
+  -webkit-line-clamp: initial;
+  line-clamp: initial;
+}
+
+@media (min-width: 1280px) {
+  .topbar {
+    position: sticky;
+    inset: auto;
+    top: 12px;
+    width: auto;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    margin: 14px 16px 0;
+    padding: 16px 20px;
+  }
+
+  .brand {
+    align-items: center;
+  }
+
+  .top-actions {
+    display: flex;
+    width: auto;
+    grid-template-columns: none;
+  }
+
+  .top-actions button,
+  .top-actions .mode-toggle {
+    width: auto;
+  }
+
+  .starter-strip,
+  .layout {
+    margin-left: 0;
+  }
+
+  .starter-strip {
+    margin: 14px 16px 0;
+  }
+
+  .layout {
+    grid-template-columns: minmax(300px, 380px) minmax(300px, 390px) minmax(560px, 1fr);
+    padding: 16px;
+  }
+}
+
+@media (max-width: 760px) {
+  .topbar {
+    top: 8px;
+    align-items: stretch;
+    flex-direction: column;
+    margin: 10px;
+  }
+
+  .top-actions {
+    width: 100%;
+  }
+
+  .top-actions button,
+  .top-actions .mode-toggle {
+    width: 100%;
+  }
+
+  .segmented button,
+  .tabs button {
+    min-height: 44px;
+  }
+}
+
+/* Keep the brand header in normal document flow */
+.topbar {
+  position: relative;
+  top: auto;
+  inset: auto;
+}
+
+@media (min-width: 1280px) {
+  .topbar {
+    position: relative;
+    top: auto;
+    inset: auto;
+  }
+}
+
+@media (max-width: 1279px) {
+  .topbar {
+    position: relative;
+    top: auto;
+    inset: auto;
+  }
+}
+
+@media (max-width: 760px) {
+  .topbar {
+    position: relative;
+    top: auto;
+    inset: auto;
+  }
+}
