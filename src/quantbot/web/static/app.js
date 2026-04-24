@@ -30,6 +30,24 @@ const localLogoSymbols = new Set([
   "XLE",
 ]);
 
+const moneyFormatter = new Intl.NumberFormat("ko-KR", {
+  maximumFractionDigits: 2,
+  minimumFractionDigits: 2,
+});
+const integerFormatter = new Intl.NumberFormat("ko-KR", { maximumFractionDigits: 0 });
+const decimalFormatters = new Map();
+const kstFormatter = new Intl.DateTimeFormat("ko-KR", {
+  timeZone: "Asia/Seoul",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+  hour12: false,
+});
+let chartResizeFrame = 0;
+
 const elements = {
   status: $("#statusLine"),
   run: $("#runBtn"),
@@ -152,8 +170,8 @@ function wireEvents() {
     app.activeTab = button.dataset.tab;
     $$(".tab-panel").forEach((panel) => panel.classList.remove("active"));
     $(`#tab-${app.activeTab}`).classList.add("active");
-    if (app.activeTab === "backtest") drawEquity(app.equityCurve);
-    if (app.activeTab === "compare") drawCompare(app.compareRows);
+    if (app.activeTab === "backtest" || app.activeTab === "compare") scheduleChartRedraw();
+    if (app.activeTab === "auto") loadAutoStatus(false);
   });
 }
 
@@ -177,30 +195,35 @@ async function loadBootstrap() {
 
 function renderStrategies() {
   elements.strategy.innerHTML = "";
+  const fragment = document.createDocumentFragment();
   for (const strategy of app.bootstrap.strategies) {
     const option = document.createElement("option");
     option.value = strategy.name;
     option.textContent = strategy.label || strategy.name;
     option.title = strategy.plainSummary || strategy.description || strategy.name;
-    elements.strategy.append(option);
+    fragment.append(option);
   }
+  elements.strategy.append(fragment);
   elements.strategy.value = "momentum_rotation";
   renderParams();
 }
 
 function renderStarterProfiles() {
   elements.starterProfile.innerHTML = "";
+  const fragment = document.createDocumentFragment();
   for (const profile of app.bootstrap.starterProfiles || []) {
     const option = document.createElement("option");
     option.value = profile.id;
     option.textContent = profile.label;
-    elements.starterProfile.append(option);
+    fragment.append(option);
   }
+  elements.starterProfile.append(fragment);
 }
 
 function renderCompareChoices() {
   const defaults = new Set(app.bootstrap.defaultCompareStrategies || []);
   elements.compareList.innerHTML = "";
+  const fragment = document.createDocumentFragment();
   for (const strategy of app.bootstrap.strategies) {
     const label = document.createElement("label");
     label.className = "strategy-check";
@@ -208,8 +231,9 @@ function renderCompareChoices() {
       <input type="checkbox" value="${escapeHtml(strategy.name)}" ${defaults.has(strategy.name) ? "checked" : ""}>
       <span>${escapeHtml(strategy.label || strategy.name)}<small>${escapeHtml(strategy.plainSummary || "정해진 규칙으로 사고파는 방법")}</small></span>
     `;
-    elements.compareList.append(label);
+    fragment.append(label);
   }
+  elements.compareList.append(fragment);
   updateCompareSelectionNote();
 }
 
@@ -250,6 +274,7 @@ function renderParams() {
   const strategy = selectedStrategy();
   elements.strategyHelp.textContent = strategy?.plainSummary || strategy?.description || "";
   elements.paramGrid.innerHTML = "";
+  const fragment = document.createDocumentFragment();
   for (const param of strategy?.params || []) {
     const label = document.createElement("label");
     label.textContent = friendlyParam(param.name);
@@ -264,8 +289,9 @@ function renderParams() {
       input.value = param.value;
     }
     label.append(input);
-    elements.paramGrid.append(label);
+    fragment.append(label);
   }
+  elements.paramGrid.append(fragment);
 }
 
 function toggleBeginnerMode() {
@@ -399,12 +425,14 @@ function renderRiskDefaults() {
 function renderConfigs() {
   const current = elements.config.value;
   elements.config.innerHTML = '<option value="">직접 고르기</option>';
+  const fragment = document.createDocumentFragment();
   for (const path of app.bootstrap.configs || []) {
     const option = document.createElement("option");
     option.value = path;
     option.textContent = path;
-    elements.config.append(option);
+    fragment.append(option);
   }
+  elements.config.append(fragment);
   elements.config.value = current;
 }
 
@@ -414,6 +442,7 @@ function renderReports(reports) {
     elements.reports.innerHTML = `<tr><td colspan="5">저장된 기록 없음</td></tr>`;
     return;
   }
+  const fragment = document.createDocumentFragment();
   for (const report of reports) {
     const row = document.createElement("tr");
     row.innerHTML = `
@@ -423,8 +452,9 @@ function renderReports(reports) {
       <td class="${classFor(report.total_return)}">${formatSignedPct(report.total_return)}</td>
       <td class="negative">${formatLossPct(report.max_drawdown)}</td>
     `;
-    elements.reports.append(row);
+    fragment.append(row);
   }
+  elements.reports.append(fragment);
 }
 
 function renderEmptyState() {
@@ -612,6 +642,7 @@ function renderAutoAssets(data) {
     elements.autoAssetCards.innerHTML = `<div class="guide-card"><strong>아직 고른 종목 없음</strong><span>지금 확인을 누르면 후보 종목 이미지와 관심 점수가 표시됩니다.</span></div>`;
     return;
   }
+  const fragment = document.createDocumentFragment();
   for (const item of rows) {
     const card = document.createElement("div");
     card.className = "asset-card";
@@ -622,8 +653,9 @@ function renderAutoAssets(data) {
         <span>관심 점수 ${formatNumber(item.score, 1)} · 살 비율 ${formatPct(item.targetWeight)}</span>
       </div>
     `;
-    elements.autoAssetCards.append(card);
+    fragment.append(card);
   }
+  elements.autoAssetCards.append(fragment);
 }
 
 function renderAutoCandidates(candidates, data = {}) {
@@ -632,6 +664,7 @@ function renderAutoCandidates(candidates, data = {}) {
     elements.autoCandidates.innerHTML = `<tr><td colspan="8">${escapeHtml(data.lastNote || "자동 연습 분석 대기 중")}</td></tr>`;
     return;
   }
+  const fragment = document.createDocumentFragment();
   candidates.forEach((item, index) => {
     const row = document.createElement("tr");
     row.className = item.targetWeight > 0 ? "leader-row" : "";
@@ -645,8 +678,9 @@ function renderAutoCandidates(candidates, data = {}) {
       <td>${formatPct(item.volatility)}</td>
       <td>${escapeHtml(item.reason)}</td>
     `;
-    elements.autoCandidates.append(row);
+    fragment.append(row);
   });
+  elements.autoCandidates.append(fragment);
 }
 
 function renderAutoTrades(trades) {
@@ -655,6 +689,7 @@ function renderAutoTrades(trades) {
     elements.autoTrades.innerHTML = `<tr><td colspan="6">모의 주문 없음</td></tr>`;
     return;
   }
+  const fragment = document.createDocumentFragment();
   for (const trade of trades.slice().reverse()) {
     const row = document.createElement("tr");
     row.innerHTML = `
@@ -665,8 +700,9 @@ function renderAutoTrades(trades) {
       <td>${formatMoney(trade.price)}</td>
       <td>${formatMoney(trade.notional)}</td>
     `;
-    elements.autoTrades.append(row);
+    fragment.append(row);
   }
+  elements.autoTrades.append(fragment);
 }
 
 function buildPayload() {
@@ -736,12 +772,14 @@ function renderBacktest(result) {
   renderResultOverview(result);
   renderResultInfographics(result);
   elements.metrics.innerHTML = "";
+  const fragment = document.createDocumentFragment();
   for (const [label, value, score] of rows) {
     const metric = document.createElement("div");
     metric.className = "metric pop-in";
     metric.innerHTML = `<span>${label}</span><strong class="${score === undefined ? "" : classFor(score)}">${value}</strong>`;
-    elements.metrics.append(metric);
+    fragment.append(metric);
   }
+  elements.metrics.append(fragment);
   app.equityCurve = result.equityCurve || [];
   renderResultGuide(result);
   drawEquity(app.equityCurve);
@@ -892,6 +930,7 @@ function renderCompareTable(rows, errors = []) {
     elements.compareBody.innerHTML = `<tr><td colspan="8">${escapeHtml(message)}</td></tr>`;
     return;
   }
+  const fragment = document.createDocumentFragment();
   rows.forEach((row, index) => {
     const tr = document.createElement("tr");
     tr.className = index === 0 ? "leader-row" : "";
@@ -905,8 +944,9 @@ function renderCompareTable(rows, errors = []) {
       <td>${formatInteger(row.tradeCount)}</td>
       <td>${escapeHtml(row.plainSummary)}</td>
     `;
-    elements.compareBody.append(tr);
+    fragment.append(tr);
   });
+  elements.compareBody.append(fragment);
 }
 
 function renderTrades(trades) {
@@ -915,6 +955,7 @@ function renderTrades(trades) {
     elements.trades.innerHTML = `<tr><td colspan="6">아직 사고판 기록 없음</td></tr>`;
     return;
   }
+  const fragment = document.createDocumentFragment();
   for (const trade of trades.slice().reverse()) {
     const row = document.createElement("tr");
     row.innerHTML = `
@@ -925,8 +966,9 @@ function renderTrades(trades) {
       <td>${formatMoney(trade.price)}</td>
       <td>${formatMoney(trade.fee)}</td>
     `;
-    elements.trades.append(row);
+    fragment.append(row);
   }
+  elements.trades.append(fragment);
 }
 
 function renderPaperOrders(orders, data) {
@@ -935,6 +977,7 @@ function renderPaperOrders(orders, data) {
     elements.paper.innerHTML = `<tr><td colspan="5">${escapeHtml(data?.message || "모의 주문 없음")}</td></tr>`;
     return;
   }
+  const fragment = document.createDocumentFragment();
   for (const order of orders) {
     const row = document.createElement("tr");
     row.innerHTML = `
@@ -944,8 +987,9 @@ function renderPaperOrders(orders, data) {
       <td>${formatMoney(order.price)}</td>
       <td>${formatMoney(order.notional)}</td>
     `;
-    elements.paper.append(row);
+    fragment.append(row);
   }
+  elements.paper.append(fragment);
   if (data.riskReason) {
     showToast(data.riskReason);
   }
@@ -999,8 +1043,12 @@ function prepareCanvas(canvas, height) {
   const dpr = window.devicePixelRatio || 1;
   const rect = canvas.getBoundingClientRect();
   const width = Math.max(320, Math.floor(rect.width || canvas.width));
-  canvas.width = Math.floor(width * dpr);
-  canvas.height = Math.floor(height * dpr);
+  const pixelWidth = Math.floor(width * dpr);
+  const pixelHeight = Math.floor(height * dpr);
+  if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
+    canvas.width = pixelWidth;
+    canvas.height = pixelHeight;
+  }
   canvas.style.height = `${height}px`;
   const ctx = canvas.getContext("2d");
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -1208,10 +1256,7 @@ function friendlyParam(name) {
 }
 
 function formatMoney(value) {
-  return `${Number(value || 0).toLocaleString("ko-KR", {
-    maximumFractionDigits: 2,
-    minimumFractionDigits: 2,
-  })} USD`;
+  return `${moneyFormatter.format(Number(value || 0))} USD`;
 }
 
 function formatSignedMoney(value) {
@@ -1236,11 +1281,14 @@ function formatLossPct(value) {
 }
 
 function formatNumber(value, digits = 3) {
-  return Number(value || 0).toLocaleString("ko-KR", { maximumFractionDigits: digits });
+  if (!decimalFormatters.has(digits)) {
+    decimalFormatters.set(digits, new Intl.NumberFormat("ko-KR", { maximumFractionDigits: digits }));
+  }
+  return decimalFormatters.get(digits).format(Number(value || 0));
 }
 
 function formatInteger(value) {
-  return Number(value || 0).toLocaleString("ko-KR", { maximumFractionDigits: 0 });
+  return integerFormatter.format(Number(value || 0));
 }
 
 function clamp(value, min, max) {
@@ -1252,16 +1300,7 @@ function formatTime(value) {
   const source = String(value);
   const date = new Date(source.endsWith("Z") || /[+-]\d{2}:?\d{2}$/.test(source) ? source : `${source}Z`);
   if (Number.isNaN(date.getTime())) return source.replace("T", " ").slice(0, 19);
-  const parts = new Intl.DateTimeFormat("ko-KR", {
-    timeZone: "Asia/Seoul",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hour12: false,
-  }).formatToParts(date);
+  const parts = kstFormatter.formatToParts(date);
   const get = (type) => parts.find((part) => part.type === type)?.value || "";
   return `${get("year")}-${get("month")}-${get("day")} ${get("hour")}:${get("minute")}:${get("second")} KST`;
 }
@@ -1294,10 +1333,22 @@ function escapeHtml(value) {
   return div.innerHTML;
 }
 
+function scheduleChartRedraw() {
+  if (chartResizeFrame) cancelAnimationFrame(chartResizeFrame);
+  chartResizeFrame = requestAnimationFrame(() => {
+    chartResizeFrame = 0;
+    if (app.activeTab === "backtest") drawEquity(app.equityCurve);
+    if (app.activeTab === "compare") drawCompare(app.compareRows);
+  });
+}
+
 window.addEventListener("resize", () => {
-  if (app.activeTab === "backtest") drawEquity(app.equityCurve);
-  if (app.activeTab === "compare") drawCompare(app.compareRows);
-});
+  scheduleChartRedraw();
+}, { passive: true });
+
+window.addEventListener("orientationchange", () => {
+  scheduleChartRedraw();
+}, { passive: true });
 
 init().catch((error) => {
   const message = friendlyErrorMessage(error);
@@ -1308,7 +1359,7 @@ init().catch((error) => {
 });
 
 setInterval(() => {
-  if (document.visibilityState === "visible") {
+  if (document.visibilityState === "visible" && app.activeTab === "auto") {
     loadAutoStatus(false);
   }
 }, 5000);

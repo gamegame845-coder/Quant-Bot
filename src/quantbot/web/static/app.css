@@ -1400,6 +1400,296 @@ tbody tr:hover {
   letter-spacing: 0;
 }
 
+/* Refined interface and performance pass */
+:root {
+  --bg: #f4f6f9;
+  --panel: #ffffff;
+  --ink: #172033;
+  --muted: #647084;
+  --line: #d8e0ea;
+  --line-strong: #b8c4d4;
+  --blue: #245fde;
+  --blue-soft: #eaf1ff;
+  --green: #147a52;
+  --green-soft: #e9f7ef;
+  --amber: #9d6b16;
+  --amber-soft: #fff7df;
+  --red: #bf3d32;
+  --red-soft: #fff0ef;
+  --teal: #0d766f;
+  --surface-soft: #f8fafc;
+  --focus-ring: 0 0 0 3px rgba(36, 95, 222, 0.16);
+  --shadow: 0 16px 38px rgba(18, 25, 38, 0.09);
+  --soft-shadow: 0 6px 16px rgba(18, 25, 38, 0.055);
+}
+
+html {
+  text-rendering: optimizeLegibility;
+}
+
+body {
+  background: linear-gradient(180deg, #f8fafc 0, #eef3f8 390px, #f6f7fb 760px);
+  -webkit-font-smoothing: antialiased;
+}
+
+.topbar {
+  border-bottom-color: rgba(200, 211, 226, 0.76);
+  background: rgba(255, 255, 255, 0.88);
+  box-shadow: 0 8px 22px rgba(18, 25, 38, 0.07);
+}
+
+.layout {
+  gap: 18px;
+}
+
+.starter-strip {
+  gap: 14px;
+}
+
+.panel,
+.starter-step,
+.starter-actions,
+.overview-card,
+.info-card,
+.metric,
+.summary-card,
+.guide-card,
+.asset-card,
+.auto-status-card,
+.risk-meter,
+.compare-box,
+.table-wrap,
+#equityCanvas,
+#compareCanvas {
+  border-radius: 8px;
+}
+
+.panel {
+  border-color: rgba(210, 219, 231, 0.95);
+  background: rgba(255, 255, 255, 0.97);
+  backdrop-filter: none;
+  box-shadow: var(--shadow);
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.panel:hover {
+  border-color: var(--line-strong);
+  box-shadow: 0 18px 40px rgba(18, 25, 38, 0.105);
+}
+
+.controls-panel,
+.risk-panel,
+.starter-step,
+.starter-actions,
+.overview-card,
+.info-card,
+.metric,
+.summary-card,
+.guide-card,
+.asset-card,
+.auto-status-card,
+.risk-meter,
+.compare-box {
+  contain: layout paint style;
+}
+
+.tab-panel.active {
+  content-visibility: auto;
+  contain-intrinsic-size: 760px;
+}
+
+input,
+select,
+.input-with-unit {
+  border-color: #cbd5e1;
+  background: #ffffff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.8);
+  transition: border-color 140ms ease, box-shadow 140ms ease, background 140ms ease;
+}
+
+input:focus,
+select:focus,
+.input-with-unit:focus-within {
+  outline: 0;
+  border-color: var(--blue);
+  box-shadow: var(--focus-ring), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+
+button {
+  transition: border-color 140ms ease, box-shadow 140ms ease, background 140ms ease, color 140ms ease;
+}
+
+button:hover {
+  transform: none;
+  box-shadow: 0 6px 16px rgba(18, 25, 38, 0.08);
+}
+
+button:focus-visible {
+  outline: 0;
+  box-shadow: var(--focus-ring);
+}
+
+.primary {
+  background: linear-gradient(180deg, #2f6df0, var(--blue));
+  box-shadow: 0 8px 18px rgba(36, 95, 222, 0.22);
+}
+
+.secondary {
+  background: linear-gradient(180deg, #1d9060, var(--green));
+  box-shadow: 0 8px 18px rgba(20, 122, 82, 0.18);
+}
+
+.danger {
+  background: linear-gradient(180deg, #d25046, var(--red));
+  box-shadow: 0 8px 18px rgba(191, 61, 50, 0.16);
+}
+
+.mode-toggle,
+.segmented,
+.tabs,
+button,
+input,
+select,
+.strategy-check,
+.compare-basis-card,
+.brand-mark,
+.asset-card img,
+.symbol-cell img {
+  border-radius: 8px;
+}
+
+.tabs {
+  background: #eef3f8;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+
+.tabs button.active {
+  border-radius: 6px;
+  box-shadow: 0 4px 12px rgba(36, 95, 222, 0.14);
+}
+
+.overview-card,
+.info-card,
+.metric,
+.summary-card,
+.asset-card,
+.auto-status-card,
+.guide-card {
+  background: #ffffff;
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.9), var(--soft-shadow);
+}
+
+.overview-card:hover,
+.info-card:hover,
+.metric:hover,
+.summary-card:hover,
+.asset-card:hover {
+  transform: none;
+  box-shadow: 0 10px 22px rgba(18, 25, 38, 0.08);
+}
+
+.risk-meter,
+.guide-card.good,
+.auto-status-card {
+  background: linear-gradient(135deg, #edf9f3, #ffffff);
+}
+
+.guide-card.warn,
+.auto-status-card.stopped {
+  background: linear-gradient(135deg, #fff8e8, #ffffff);
+}
+
+.auto-status-card.danger-state {
+  background: linear-gradient(135deg, #fff1ef, #ffffff);
+}
+
+.compare-box,
+.help-box {
+  background: var(--surface-soft);
+}
+
+.strategy-check {
+  min-width: 0;
+  background: #ffffff;
+  transition: border-color 120ms ease, background 120ms ease, box-shadow 120ms ease;
+}
+
+.strategy-check:hover {
+  background: #f8fbff;
+  box-shadow: 0 4px 12px rgba(18, 25, 38, 0.055);
+}
+
+.strategy-check span,
+.asset-card div,
+.summary-card,
+.overview-card,
+.info-card,
+.metric {
+  min-width: 0;
+}
+
+.strategy-check small,
+.help-box,
+.overview-card small,
+.info-card small,
+.summary-card small,
+.guide-card span,
+.asset-card span,
+.auto-status-card small,
+.table-title span,
+.subtext {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.strategy-check small,
+.asset-card span,
+.subtext {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.overview-card strong,
+.metric strong,
+.summary-card strong,
+.info-card strong {
+  line-height: 1.15;
+}
+
+.table-wrap {
+  border-color: #d9e1ec;
+  background: #ffffff;
+  box-shadow: none;
+}
+
+.table-wrap:not(.compare-table-wrap) {
+  content-visibility: auto;
+  contain-intrinsic-size: 420px;
+}
+
+th {
+  background: #f7f9fc;
+  box-shadow: inset 0 -1px 0 var(--line);
+}
+
+td {
+  color: #263348;
+}
+
+tbody tr:nth-child(even) {
+  background: #fafcff;
+}
+
+tbody tr:hover {
+  background: #f1f6ff;
+}
+
+#equityCanvas,
+#compareCanvas {
+  background: linear-gradient(180deg, #ffffff, #f8fafc);
+}
+
 @keyframes riseIn {
   from {
     opacity: 0;
