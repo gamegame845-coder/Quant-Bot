@@ -10,6 +10,25 @@ const app = {
 
 const $ = (selector) => document.querySelector(selector);
 const $$ = (selector) => Array.from(document.querySelectorAll(selector));
+const localLogoSymbols = new Set([
+  "BTC",
+  "ETH",
+  "SOL",
+  "BNB",
+  "XRP",
+  "ADA",
+  "DOGE",
+  "AVAX",
+  "LINK",
+  "SPY",
+  "QQQ",
+  "TLT",
+  "GLD",
+  "IWM",
+  "XLK",
+  "XLF",
+  "XLE",
+]);
 
 const elements = {
   status: $("#statusLine"),
@@ -288,19 +307,38 @@ function setPreset(preset, options = {}) {
   }
 }
 
+function syncPresetButtonToSymbols(symbols = selectedSymbols()) {
+  const normalized = symbols.map((symbol) => symbol.toUpperCase());
+  const match = Object.entries(app.bootstrap?.presets || {}).find(([, presetSymbols]) => {
+    const preset = presetSymbols.map((symbol) => symbol.toUpperCase());
+    return preset.length === normalized.length && preset.every((symbol, index) => symbol === normalized[index]);
+  });
+  if (match) {
+    setPreset(match[0]);
+    return;
+  }
+  app.preset = "custom";
+  $$("#marketPreset button").forEach((button) => button.classList.remove("active"));
+}
+
 function syncPresetForSource(source, options = {}) {
-  const preset = source === "yahoo" ? "equity" : source === "ccxt" ? "crypto" : "";
+  const preset = source === "yahoo" ? "all_us" : source === "ccxt" ? "all_crypto" : "";
   if (!preset) return;
   const symbols = selectedSymbols();
   const hasCrypto = symbols.some((symbol) => symbol.includes("/"));
   const hasEquity = symbols.some((symbol) => !symbol.includes("/"));
+  const wantsEquity = preset !== "crypto" && preset !== "all_crypto";
   const shouldReplace =
     !symbols.length ||
-    (preset === "equity" && (hasCrypto || !hasEquity)) ||
-    (preset === "crypto" && (hasEquity || !hasCrypto));
-  setPreset(preset, { updateSymbols: shouldReplace });
-  if (shouldReplace && !options.silent) {
-    showToast(preset === "equity" ? "주식/ETF 종목으로 바꿨습니다" : "코인 거래쌍으로 바꿨습니다");
+    (wantsEquity && (hasCrypto || !hasEquity)) ||
+    (!wantsEquity && (hasEquity || !hasCrypto));
+  if (shouldReplace) {
+    setPreset(preset, { updateSymbols: true });
+    if (!options.silent) {
+      showToast(wantsEquity ? "주식/ETF 전체 대표 종목으로 바꿨습니다" : "코인 전체 대표 거래쌍으로 바꿨습니다");
+    }
+  } else {
+    syncPresetButtonToSymbols(symbols);
   }
 }
 
@@ -369,8 +407,8 @@ function renderReports(reports) {
       <td>${escapeHtml(report.path)}</td>
       <td>${escapeHtml(displayStrategyName(report.strategy || ""))}</td>
       <td>${formatMoney(report.final_equity)}</td>
-      <td class="${classFor(report.total_return)}">${formatPct(report.total_return)}</td>
-      <td class="negative">${formatPct(report.max_drawdown)}</td>
+      <td class="${classFor(report.total_return)}">${formatSignedPct(report.total_return)}</td>
+      <td class="negative">${formatLossPct(report.max_drawdown)}</td>
     `;
     elements.reports.append(row);
   }
@@ -561,7 +599,7 @@ function renderAutoAssets(data) {
     const card = document.createElement("div");
     card.className = "asset-card";
     card.innerHTML = `
-      <img src="${escapeHtml(item.image)}" alt="${escapeHtml(item.symbol)}">
+      ${logoImage(item.image, item.symbol, item.symbol)}
       <div>
         <strong>${escapeHtml(item.symbol)}</strong>
         <span>관심 점수 ${formatNumber(item.score, 1)} · 살 비율 ${formatPct(item.targetWeight)}</span>
@@ -582,11 +620,11 @@ function renderAutoCandidates(candidates, data = {}) {
     row.className = item.targetWeight > 0 ? "leader-row" : "";
     row.innerHTML = `
       <td>${index + 1}</td>
-      <td><span class="symbol-cell"><img src="${escapeHtml(item.image)}" alt="">${escapeHtml(item.symbol)}</span></td>
+      <td><span class="symbol-cell">${logoImage(item.image, item.symbol)}${escapeHtml(item.symbol)}</span></td>
       <td><div class="score-pill">${formatNumber(item.score, 1)}</div></td>
       <td>${formatPct(item.targetWeight)}</td>
       <td>${formatMoney(item.price)}</td>
-      <td class="${classFor(item.momentum30d)}">${formatPct(item.momentum30d)}</td>
+      <td class="${classFor(item.momentum30d)}">${formatSignedPct(item.momentum30d)}</td>
       <td>${formatPct(item.volatility)}</td>
       <td>${escapeHtml(item.reason)}</td>
     `;
@@ -604,7 +642,7 @@ function renderAutoTrades(trades) {
     const row = document.createElement("tr");
     row.innerHTML = `
       <td>${formatTime(trade.timestamp)}</td>
-      <td><span class="symbol-cell"><img src="${escapeHtml(trade.image)}" alt="">${escapeHtml(trade.symbol)}</span></td>
+      <td><span class="symbol-cell">${logoImage(trade.image, trade.symbol)}${escapeHtml(trade.symbol)}</span></td>
       <td>${friendlySide(trade.side)}</td>
       <td>${formatNumber(trade.quantity, 6)}</td>
       <td>${formatMoney(trade.price)}</td>
@@ -670,9 +708,9 @@ function renderBacktest(result) {
   const metrics = result.metrics || {};
   const rows = [
     ["마지막 돈", formatMoney(result.finalEquity)],
-    ["번 돈 비율", formatPct(metrics.total_return), metrics.total_return],
+    ["번 돈 비율", formatSignedPct(metrics.total_return), metrics.total_return],
     ["수익 대비 안정감", formatNumber(metrics.sharpe)],
-    ["가장 많이 빠진 때", formatPct(metrics.max_drawdown), -metrics.max_drawdown],
+    ["가장 많이 빠진 때", formatLossPct(metrics.max_drawdown), -metrics.max_drawdown],
     ["주문 횟수", formatInteger(result.tradeCount)],
     ["거래 비용", formatMoney(metrics.fees_paid)],
     ["사고판 총액", formatMoney(metrics.turnover)],
@@ -703,8 +741,8 @@ function renderResultOverview(result = null) {
   const tradeCount = Number(result?.tradeCount || 0);
   const rows = [
     ["현재 돈", formatMoney(final), "처음 돈에서 지금까지 남은 금액"],
-    ["번 돈 비율", result ? formatPct(totalReturn) : "-", "수익률을 한눈에 보는 값", totalReturn],
-    ["수익/손실 금액", result ? formatMoney(profit) : "-", "처음 돈과 현재 돈의 차이", profit],
+    ["번 돈 비율", result ? formatSignedPct(totalReturn) : "-", "수익률을 한눈에 보는 값", totalReturn],
+    ["수익/손실 금액", result ? formatSignedMoney(profit) : "-", "처음 돈과 현재 돈의 차이", profit],
     ["사고판 횟수", result ? formatInteger(tradeCount) : "-", "기록된 주문 수"],
   ];
   elements.overview.innerHTML = rows
@@ -732,8 +770,8 @@ function renderResultInfographics(result = null) {
   const activityScore = clamp(tradeCount / 6, 4, 100);
   const tone = totalReturn >= 0 ? "good" : "warn";
   const rows = [
-    ["돈 흐름", result ? formatPct(totalReturn) : "대기", "벌었는지 먼저 확인", returnScore, tone],
-    ["위험 온도", result ? formatPct(maxDrop) : "대기", "크게 빠진 구간", safetyScore, maxDrop > 0.1 ? "warn" : "good"],
+    ["돈 흐름", result ? formatSignedPct(totalReturn) : "대기", "벌었는지 먼저 확인", returnScore, tone],
+    ["위험 온도", result ? formatLossPct(maxDrop) : "대기", "크게 빠진 구간", safetyScore, maxDrop > 0.1 ? "warn" : "good"],
     ["거래 활동", result ? `${formatInteger(tradeCount)}회` : "대기", "사고판 빈도", activityScore, tradeCount > 500 ? "warn" : "good"],
   ];
   elements.infographics.innerHTML = rows
@@ -821,7 +859,7 @@ function renderCompareSummary(summary) {
         <div class="summary-card">
           <span>${title}</span>
           <strong>${escapeHtml(item.label || item.strategy)}</strong>
-          <small>번 돈 ${formatPct(item.totalReturn)} · 빠진 정도 ${formatPct(item.maxDrop)} · 추천 점수 ${formatNumber(item.balanceScore, 1)}</small>
+          <small>번 돈 ${formatSignedPct(item.totalReturn)} · 빠진 정도 ${formatLossPct(item.maxDrop)} · 추천 점수 ${formatNumber(item.balanceScore, 1)}</small>
         </div>
       `;
     })
@@ -844,8 +882,8 @@ function renderCompareTable(rows, errors = []) {
       <td>${index + 1}</td>
       <td><strong>${escapeHtml(row.label || row.strategy)}</strong><span class="subtext">${escapeHtml(row.plainSummary || "")}</span></td>
       <td><div class="score-pill">${formatNumber(row.balanceScore, 1)}</div></td>
-      <td class="${classFor(row.totalReturn)}">${formatPct(row.totalReturn)}</td>
-      <td class="negative">${formatPct(row.maxDrop)}</td>
+      <td class="${classFor(row.totalReturn)}">${formatSignedPct(row.totalReturn)}</td>
+      <td class="negative">${formatLossPct(row.maxDrop)}</td>
       <td>${escapeHtml(row.riskLevel)}</td>
       <td>${formatInteger(row.tradeCount)}</td>
       <td>${escapeHtml(row.plainSummary)}</td>
@@ -1151,14 +1189,31 @@ function friendlyParam(name) {
 }
 
 function formatMoney(value) {
-  return Number(value || 0).toLocaleString("ko-KR", {
+  return `${Number(value || 0).toLocaleString("ko-KR", {
     maximumFractionDigits: 2,
     minimumFractionDigits: 2,
-  });
+  })} USD`;
+}
+
+function formatSignedMoney(value) {
+  const number = Number(value || 0);
+  if (number === 0) return formatMoney(0);
+  return `${number > 0 ? "+" : "-"}${formatMoney(Math.abs(number))}`;
 }
 
 function formatPct(value) {
   return `${(Number(value || 0) * 100).toFixed(2)}%`;
+}
+
+function formatSignedPct(value) {
+  const number = Number(value || 0);
+  if (number === 0) return "0.00%";
+  return `${number > 0 ? "+" : "-"}${formatPct(Math.abs(number))}`;
+}
+
+function formatLossPct(value) {
+  const number = Math.abs(Number(value || 0));
+  return number === 0 ? "0.00%" : `-${formatPct(number)}`;
 }
 
 function formatNumber(value, digits = 3) {
@@ -1194,6 +1249,24 @@ function formatTime(value) {
 
 function classFor(value) {
   return Number(value || 0) >= 0 ? "positive" : "negative";
+}
+
+function symbolLogoBase(symbol) {
+  return String(symbol || "")
+    .split("/")[0]
+    .replace(/[-.]/g, "")
+    .toUpperCase();
+}
+
+function fallbackLogoPath(symbol) {
+  const base = symbolLogoBase(symbol);
+  return `/assets/symbols/${localLogoSymbols.has(base) ? base : "ASSET"}.svg`;
+}
+
+function logoImage(src, symbol, alt = "") {
+  const fallback = fallbackLogoPath(symbol);
+  const imageSrc = src || fallback;
+  return `<img src="${escapeHtml(imageSrc)}" alt="${escapeHtml(alt)}" loading="lazy" referrerpolicy="no-referrer" onerror="this.onerror=null;this.src='${escapeHtml(fallback)}';">`;
 }
 
 function escapeHtml(value) {

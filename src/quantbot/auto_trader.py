@@ -503,8 +503,9 @@ def trade_from_payload(row: dict) -> Trade:
 
 def asset_image_path(symbol: str) -> str:
     base = symbol.split("/")[0].replace("-", "").replace(".", "").upper()
-    known = {"BTC", "ETH", "SOL", "BNB", "XRP", "ADA", "DOGE", "AVAX", "LINK", "SPY", "QQQ", "TLT", "GLD", "IWM", "XLK", "XLF", "XLE"}
-    return f"/assets/symbols/{base if base in known else 'ASSET'}.svg"
+    if "/" in symbol:
+        return f"https://cdn.jsdelivr.net/gh/spothq/cryptocurrency-icons@master/svg/color/{base.lower()}.svg"
+    return f"https://static2.finnhub.io/file/publicdatany/finnhubimage/stock_logo/{base}.png"
 
 
 def clamp(value: float, low: float, high: float) -> float:

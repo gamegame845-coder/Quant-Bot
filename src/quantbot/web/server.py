@@ -155,10 +155,7 @@ def build_bootstrap_payload(project_root: Path) -> dict:
             if name != "composite"
         ],
         "riskDefaults": asdict(RiskConfig.student_default()),
-        "presets": {
-            "crypto": ["BTC/USDT", "ETH/USDT", "SOL/USDT"],
-            "equity": ["SPY", "QQQ", "TLT", "GLD"],
-        },
+        "presets": market_presets(),
         "dataSourceStatus": data_source_status(),
         "defaultCompareStrategies": default_compare_strategies(),
         "starterProfiles": starter_profiles(),
@@ -201,26 +198,249 @@ def reset_auto_trader(payload: dict, project_root: Path) -> dict:
     return get_auto_session(project_root).reset(config)
 
 
-def bootstrap_symbols() -> list[str]:
-    return [
+def market_presets() -> dict[str, list[str]]:
+    crypto_core = [
         "BTC/USDT",
         "ETH/USDT",
         "SOL/USDT",
         "BNB/USDT",
         "XRP/USDT",
         "ADA/USDT",
-        "DOGE/USDT",
         "AVAX/USDT",
         "LINK/USDT",
+    ]
+    all_crypto = dedupe_symbols(
+        crypto_core
+        + [
+            "DOGE/USDT",
+            "TRX/USDT",
+            "DOT/USDT",
+            "MATIC/USDT",
+            "POL/USDT",
+            "LTC/USDT",
+            "BCH/USDT",
+            "UNI/USDT",
+            "ATOM/USDT",
+            "NEAR/USDT",
+            "APT/USDT",
+            "ARB/USDT",
+            "OP/USDT",
+            "INJ/USDT",
+            "FIL/USDT",
+            "ETC/USDT",
+            "XLM/USDT",
+            "ALGO/USDT",
+            "VET/USDT",
+            "ICP/USDT",
+            "FET/USDT",
+            "RENDER/USDT",
+            "AAVE/USDT",
+            "MKR/USDT",
+            "SUI/USDT",
+            "SEI/USDT",
+            "TIA/USDT",
+            "HBAR/USDT",
+            "SHIB/USDT",
+            "PEPE/USDT",
+            "WIF/USDT",
+            "GRT/USDT",
+            "RUNE/USDT",
+            "IMX/USDT",
+            "STX/USDT",
+            "LDO/USDT",
+            "CRV/USDT",
+            "SAND/USDT",
+            "MANA/USDT",
+            "AXS/USDT",
+        ]
+    )
+    equity = [
         "SPY",
         "QQQ",
-        "TLT",
-        "GLD",
+        "DIA",
         "IWM",
+        "VTI",
+        "VOO",
+        "IVV",
+        "SCHD",
+        "VYM",
+        "TLT",
+        "IEF",
+        "SHY",
+        "GLD",
+        "SLV",
+        "VNQ",
+        "IYR",
+        "EFA",
+        "EEM",
+        "SMH",
+        "SOXX",
+        "ARKK",
+    ]
+    sectors = [
         "XLK",
         "XLF",
+        "XLV",
         "XLE",
+        "XLY",
+        "XLP",
+        "XLI",
+        "XLU",
+        "XLB",
+        "XLRE",
+        "XLC",
     ]
+    us_large_cap = [
+        "AAPL",
+        "MSFT",
+        "NVDA",
+        "AMZN",
+        "GOOGL",
+        "GOOG",
+        "META",
+        "TSLA",
+        "AVGO",
+        "BRK-B",
+        "JPM",
+        "V",
+        "MA",
+        "UNH",
+        "LLY",
+        "XOM",
+        "COST",
+        "WMT",
+        "NFLX",
+        "ORCL",
+        "HD",
+        "PG",
+        "JNJ",
+        "ABBV",
+        "BAC",
+        "KO",
+        "PEP",
+        "MRK",
+        "CVX",
+        "CRM",
+    ]
+    ai_tech = [
+        "NVDA",
+        "MSFT",
+        "AVGO",
+        "AMD",
+        "TSM",
+        "ASML",
+        "AMAT",
+        "MU",
+        "GOOGL",
+        "META",
+        "CRM",
+        "NOW",
+        "ADBE",
+        "PANW",
+        "PLTR",
+        "SNOW",
+        "CRWD",
+        "NET",
+        "SHOP",
+    ]
+    defensive = [
+        "KO",
+        "PEP",
+        "PG",
+        "COST",
+        "WMT",
+        "JNJ",
+        "MRK",
+        "MCD",
+        "NEE",
+        "SO",
+        "DUK",
+        "VZ",
+        "T",
+        "CL",
+        "KMB",
+    ]
+    extra_us = [
+        "DIS",
+        "IBM",
+        "GE",
+        "CAT",
+        "GS",
+        "MS",
+        "AXP",
+        "NKE",
+        "BA",
+        "SBUX",
+        "TMO",
+        "AMGN",
+        "PFE",
+        "INTC",
+        "TXN",
+        "QCOM",
+        "CSCO",
+        "UBER",
+        "ABNB",
+        "PYPL",
+        "FDX",
+        "UPS",
+        "LOW",
+        "TGT",
+        "CVS",
+        "MDT",
+        "HON",
+        "LMT",
+        "DE",
+        "BLK",
+        "BKNG",
+        "C",
+        "USB",
+        "RTX",
+        "COP",
+        "OXY",
+        "NEM",
+        "LIN",
+        "APD",
+        "EL",
+        "MAR",
+        "CMCSA",
+        "TMUS",
+        "F",
+        "GM",
+    ]
+    all_us = dedupe_symbols(equity + sectors + us_large_cap + ai_tech + defensive + extra_us)
+    all_assets = dedupe_symbols(all_us[:80] + all_crypto[:35])
+    return {
+        "crypto": crypto_core,
+        "equity": equity,
+        "us_large_cap": us_large_cap,
+        "ai_tech": ai_tech,
+        "sectors": sectors,
+        "defensive": defensive,
+        "all_us": all_us,
+        "all_crypto": all_crypto,
+        "all_assets": all_assets,
+    }
+
+
+def dedupe_symbols(symbols: list[str]) -> list[str]:
+    result = []
+    seen = set()
+    for symbol in symbols:
+        if symbol not in seen:
+            seen.add(symbol)
+            result.append(symbol)
+    return result
+
+
+def bootstrap_symbols() -> list[str]:
+    symbols = []
+    seen = set()
+    for preset_symbols in market_presets().values():
+        for symbol in preset_symbols:
+            if symbol not in seen:
+                seen.add(symbol)
+                symbols.append(symbol)
+    return symbols
 
 
 def data_source_status() -> dict:
@@ -641,7 +861,7 @@ def starter_profiles() -> list[dict]:
             "id": "steady_etf",
             "label": "ETF 안정 연습",
             "source": "synthetic",
-            "symbols": ["SPY", "QQQ", "TLT", "GLD"],
+            "symbols": market_presets()["equity"],
             "strategy": "inverse_volatility",
             "initialCapital": 1000,
             "rows": 500,
@@ -653,6 +873,42 @@ def starter_profiles() -> list[dict]:
                 "trend_following",
                 "sma_crossover",
                 "momentum_rotation",
+            ],
+        },
+        {
+            "id": "large_cap_rotation",
+            "label": "미국 대형주 탐색",
+            "source": "synthetic",
+            "symbols": market_presets()["us_large_cap"],
+            "strategy": "momentum_rotation",
+            "initialCapital": 1000,
+            "rows": 500,
+            "feeBps": 1,
+            "slippageBps": 2,
+            "compareStrategies": [
+                "momentum_rotation",
+                "vol_scaled_momentum",
+                "trend_following",
+                "inverse_volatility",
+                "sma_crossover",
+            ],
+        },
+        {
+            "id": "whole_market_practice",
+            "label": "전체 시장 넓게 보기",
+            "source": "synthetic",
+            "symbols": market_presets()["all_assets"],
+            "strategy": "vol_scaled_momentum",
+            "initialCapital": 1000,
+            "rows": 420,
+            "feeBps": 3,
+            "slippageBps": 4,
+            "compareStrategies": [
+                "vol_scaled_momentum",
+                "momentum_rotation",
+                "inverse_volatility",
+                "trend_following",
+                "equal_weight_rebalance",
             ],
         },
     ]

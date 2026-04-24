@@ -272,6 +272,50 @@ select:focus {
   border-color: var(--blue);
 }
 
+.input-with-unit {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  overflow: hidden;
+  border: 1px solid #c9d1df;
+  border-radius: 10px;
+  background: #ffffff;
+  transition: border-color 160ms ease, box-shadow 160ms ease;
+}
+
+.input-with-unit:focus-within {
+  outline: 2px solid rgba(37, 99, 235, 0.22);
+  border-color: var(--blue);
+}
+
+.input-with-unit input {
+  min-height: 36px;
+  border: 0;
+  border-radius: 0;
+}
+
+.input-with-unit input:focus {
+  outline: 0;
+}
+
+.input-with-unit span {
+  min-width: 54px;
+  border-left: 1px solid var(--line);
+  padding: 8px 10px;
+  color: #506176;
+  background: #f6f8fc;
+  font-size: 12px;
+  font-weight: 800;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.field-help {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.35;
+}
+
 button {
   min-height: 36px;
   border: 1px solid var(--line);
@@ -346,6 +390,12 @@ button:disabled {
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
+.segmented.preset-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 3px;
+  padding: 3px;
+}
+
 .segmented button {
   min-width: 0;
   border: 0;
@@ -357,6 +407,12 @@ button:disabled {
 
 .segmented button:last-child {
   border-right: 0;
+}
+
+.segmented.preset-grid button {
+  border-right: 0;
+  border-radius: 8px;
+  padding-inline: 8px;
 }
 
 .segmented button.active,
@@ -817,12 +873,18 @@ button:disabled {
   background: #fbfcfe;
 }
 
-.positive {
-  color: var(--green);
+.positive,
+.overview-card strong.positive,
+.metric strong.positive,
+td.positive {
+  color: var(--red);
 }
 
-.negative {
-  color: var(--red);
+.negative,
+.overview-card strong.negative,
+.metric strong.negative,
+td.negative {
+  color: var(--blue);
 }
 
 #equityCanvas,
@@ -1376,6 +1438,10 @@ tbody tr:hover {
   }
 
   .segmented.four {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .segmented.preset-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 

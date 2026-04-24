@@ -58,9 +58,16 @@
 
       <div class="field">
         <label>투자 대상</label>
-        <div class="segmented two" id="marketPreset">
+        <div class="segmented preset-grid" id="marketPreset">
           <button type="button" data-preset="crypto" class="active">코인</button>
-          <button type="button" data-preset="equity">주식/ETF</button>
+          <button type="button" data-preset="equity">ETF 기본</button>
+          <button type="button" data-preset="us_large_cap">미국 대형주</button>
+          <button type="button" data-preset="ai_tech">AI/기술주</button>
+          <button type="button" data-preset="sectors">섹터 ETF</button>
+          <button type="button" data-preset="defensive">배당/방어주</button>
+          <button type="button" data-preset="all_us">미국 전체 대표</button>
+          <button type="button" data-preset="all_crypto">코인 전체 대표</button>
+          <button type="button" data-preset="all_assets">전체 테스트</button>
         </div>
       </div>
 
@@ -78,6 +85,7 @@
       <div class="field">
         <label for="symbolsInput">살펴볼 종목</label>
         <input id="symbolsInput" type="text" value="BTC/USDT, ETH/USDT, SOL/USDT">
+        <small class="field-help">프리셋은 빠른 시작용입니다. Yahoo 티커나 코인 거래쌍을 쉼표로 추가하면 더 넓게 시험할 수 있습니다.</small>
       </div>
 
       <div class="field csv-field hidden advanced-only">
@@ -97,11 +105,19 @@
       <div class="split">
         <div class="field">
           <label for="capitalInput">연습 시작 돈</label>
-          <input id="capitalInput" type="number" min="100" step="100" value="1000">
+          <div class="input-with-unit">
+            <input id="capitalInput" type="number" min="100" step="100" value="1000">
+            <span>USD</span>
+          </div>
+          <small class="field-help">예: 1000 = 1,000달러로 시작</small>
         </div>
         <div class="field">
           <label for="rowsInput">살펴볼 기간</label>
-          <input id="rowsInput" type="number" min="60" step="10" value="500">
+          <div class="input-with-unit">
+            <input id="rowsInput" type="number" min="60" step="10" value="500">
+            <span>일봉</span>
+          </div>
+          <small class="field-help">500 = 약 500개의 하루 가격으로 시험</small>
         </div>
       </div>
 

@@ -121,10 +121,13 @@ class YahooFinanceSource:
                 "timeout": self.timeout,
             }
             try:
-                frame = yf.download(symbol, multi_level_index=False, **download_args)
-            except TypeError:
-                download_args.pop("timeout", None)
-                frame = yf.download(symbol, **download_args)
+                try:
+                    frame = yf.download(symbol, multi_level_index=False, **download_args)
+                except TypeError:
+                    download_args.pop("timeout", None)
+                    frame = yf.download(symbol, **download_args)
+            except Exception:
+                continue
             if frame.empty:
                 continue
             for index, row in frame.iterrows():
@@ -172,7 +175,7 @@ class CcxtOhlcvSource:
     timeframe: str = "1d"
     limit: int = 400
     since_ms: int | None = None
-    sandbox: bool = True
+    sandbox: bool = False
 
     def fetch(self, symbols: list[str]) -> list[Bar]:
         try:
@@ -189,7 +192,10 @@ class CcxtOhlcvSource:
 
         bars: list[Bar] = []
         for symbol in symbols:
-            rows = exchange.fetch_ohlcv(symbol, timeframe=self.timeframe, since=self.since_ms, limit=self.limit)
+            try:
+                rows = exchange.fetch_ohlcv(symbol, timeframe=self.timeframe, since=self.since_ms, limit=self.limit)
+            except Exception:
+                continue
             for timestamp_ms, open_, high, low, close, volume in rows:
                 bars.append(
                     Bar(

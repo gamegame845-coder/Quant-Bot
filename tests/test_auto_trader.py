@@ -1,7 +1,13 @@
 import unittest
 from pathlib import Path
 
-from quantbot.auto_trader import AutoTradeConfig, PaperAutoTrader, group_bars, score_candidates
+from quantbot.auto_trader import (
+    AutoTradeConfig,
+    PaperAutoTrader,
+    asset_image_path,
+    group_bars,
+    score_candidates,
+)
 from quantbot.data import SyntheticDataSource
 
 
@@ -32,6 +38,10 @@ class AutoTraderTests(unittest.TestCase):
         self.assertEqual(status["cycleCount"], 1)
         self.assertTrue(state_path.exists())
         state_path.unlink(missing_ok=True)
+
+    def test_asset_images_prefer_real_logo_sources(self):
+        self.assertIn("stock_logo/AAPL.png", asset_image_path("AAPL"))
+        self.assertIn("cryptocurrency-icons", asset_image_path("BTC/USDT"))
 
 
 if __name__ == "__main__":

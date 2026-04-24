@@ -4,7 +4,6 @@ $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $CacheDir = Join-Path $Root ".cache"
 $ReportDir = Join-Path $Root "reports"
 $PidFile = Join-Path $CacheDir "quantbot-dashboard.pid"
-$OutLog = Join-Path $ReportDir "dashboard.out.log"
 $ErrLog = Join-Path $ReportDir "dashboard.err.log"
 $Url = "http://127.0.0.1:8765/"
 
@@ -28,14 +27,17 @@ if (-not (Test-Path $Python)) {
     $Python = "python"
 }
 
-$Process = Start-Process `
-    -FilePath $Python `
-    -ArgumentList "dashboard.py" `
-    -WorkingDirectory $Root `
-    -WindowStyle Hidden `
-    -RedirectStandardOutput $OutLog `
-    -RedirectStandardError $ErrLog `
-    -PassThru
+$ProcessInfo = [System.Diagnostics.ProcessStartInfo]::new()
+$ProcessInfo.FileName = $Python
+$ProcessInfo.Arguments = "dashboard.py"
+$ProcessInfo.WorkingDirectory = $Root
+$ProcessInfo.UseShellExecute = $true
+$ProcessInfo.WindowStyle = [System.Diagnostics.ProcessWindowStyle]::Hidden
+
+$Process = [System.Diagnostics.Process]::Start($ProcessInfo)
+if (-not $Process) {
+    throw "Quantbot server could not be started."
+}
 
 Set-Content -Path $PidFile -Value $Process.Id -Encoding ASCII
 Start-Sleep -Milliseconds 900

@@ -17,6 +17,14 @@ class WebDashboardTests(unittest.TestCase):
         self.assertIn("sma_crossover", names)
         self.assertIn("riskDefaults", payload)
         self.assertIn("crypto", payload["presets"])
+        self.assertIn("us_large_cap", payload["presets"])
+        self.assertIn("all_us", payload["presets"])
+        self.assertIn("all_crypto", payload["presets"])
+        self.assertIn("all_assets", payload["presets"])
+        self.assertGreaterEqual(len(payload["presets"]["us_large_cap"]), 10)
+        self.assertGreaterEqual(len(payload["presets"]["all_us"]), 80)
+        self.assertGreaterEqual(len(payload["presets"]["all_crypto"]), 35)
+        self.assertGreaterEqual(len(payload["presets"]["all_assets"]), 100)
 
     def test_dashboard_backtest_returns_serialized_result(self):
         root = Path.cwd()
