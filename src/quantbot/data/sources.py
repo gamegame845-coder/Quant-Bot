@@ -1,0 +1,158 @@
+from __future__ import annotations
+
+import csv
+import math
+import random
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Protocol
+
+from quantbot.models import Bar, parse_timestamp
+
+
+class DataSource(Protocol):
+    def fetch(self, symbols: list[str]) -> list[Bar]:
+        raise NotImplementedError
+
+
+@dataclass
+class SyntheticDataSource:
+    rows: int = 400
+    start: datetime = datetime(2022, 1, 1, tzinfo=UTC)
+    seed: int = 42
+    interval_days: int = 1
+
+    def fetch(self, symbols: list[str]) -> list[Bar]:
+        bars: list[Bar] = []
+        for idx, symbol in enumerate(symbols):
+            rng = random.Random(self.seed + idx * 1_000)
+            price = 100.0 + idx * 15.0
+            drift = 0.0004 + idx * 0.0001
+            volatility = 0.018 + idx * 0.003
+            for row in range(self.rows):
+                timestamp = self.start + timedelta(days=row * self.interval_days)
+                cycle = math.sin(row / 31.0 + idx) * 0.006
+                shock = rng.gauss(drift + cycle, volatility)
+                open_price = price
+                close = max(0.01, price * (1.0 + shock))
+                high = max(open_price, close) * (1.0 + abs(rng.gauss(0.002, 0.004)))
+                low = min(open_price, close) * (1.0 - abs(rng.gauss(0.002, 0.004)))
+                volume = 1_000_000 * (1.0 + rng.random())
+                bars.append(
+                    Bar(
+                        timestamp=timestamp,
+                        symbol=symbol,
+                        open=open_price,
+                        high=high,
+                        low=low,
+                        close=close,
+                        volume=volume,
+                    )
+                )
+                price = close
+        return sorted(bars, key=lambda bar: (bar.timestamp, bar.symbol))
+
+
+@dataclass
+class CsvDataSource:
+    path: str | Path
+    default_symbol: str | None = None
+
+    def fetch(self, symbols: list[str] | None = None) -> list[Bar]:
+        path = Path(self.path)
+        bars: list[Bar] = []
+        with path.open("r", newline="", encoding="utf-8") as handle:
+            reader = csv.DictReader(handle)
+            required = {"timestamp", "open", "high", "low", "close"}
+            missing = required - set(reader.fieldnames or [])
+            if missing:
+                raise ValueError(f"CSV is missing columns: {', '.join(sorted(missing))}")
+            for row in reader:
+                symbol = row.get("symbol") or self.default_symbol
+                if not symbol:
+                    raise ValueError("CSV needs a symbol column or default_symbol")
+                if symbols and symbol not in symbols:
+                    continue
+                bars.append(
+                    Bar(
+                        timestamp=parse_timestamp(row["timestamp"]),
+                        symbol=symbol,
+                        open=float(row["open"]),
+                        high=float(row["high"]),
+                        low=float(row["low"]),
+                        close=float(row["close"]),
+                        volume=float(row.get("volume") or 0.0),
+                    )
+                )
+        return sorted(bars, key=lambda bar: (bar.timestamp, bar.symbol))
+
+
+@dataclass
+class YahooFinanceSource:
+    start: str | None = None
+    end: str | None = None
+    interval: str = "1d"
+
+    def fetch(self, symbols: list[str]) -> list[Bar]:
+        try:
+            import yfinance as yf
+        except ImportError as exc:
+            raise RuntimeError("Install optional dependencies with: pip install -e .[market]") from exc
+
+        bars: list[Bar] = []
+        for symbol in symbols:
+            frame = yf.download(symbol, start=self.start, end=self.end, interval=self.interval, progress=False)
+            if frame.empty:
+                continue
+            for index, row in frame.iterrows():
+                timestamp = index.to_pydatetime()
+                bars.append(
+                    Bar(
+                        timestamp=timestamp,
+                        symbol=symbol,
+                        open=float(row["Open"]),
+                        high=float(row["High"]),
+                        low=float(row["Low"]),
+                        close=float(row["Close"]),
+                        volume=float(row.get("Volume", 0.0)),
+                    )
+                )
+        return sorted(bars, key=lambda bar: (bar.timestamp, bar.symbol))
+
+
+@dataclass
+class CcxtOhlcvSource:
+    exchange_id: str = "binance"
+    timeframe: str = "1d"
+    limit: int = 400
+    since_ms: int | None = None
+    sandbox: bool = True
+
+    def fetch(self, symbols: list[str]) -> list[Bar]:
+        try:
+            import ccxt
+        except ImportError as exc:
+            raise RuntimeError("Install optional dependencies with: pip install -e .[market]") from exc
+
+        exchange_type = getattr(ccxt, self.exchange_id)
+        exchange = exchange_type({"enableRateLimit": True})
+        if self.sandbox and hasattr(exchange, "set_sandbox_mode"):
+            exchange.set_sandbox_mode(True)
+
+        bars: list[Bar] = []
+        for symbol in symbols:
+            rows = exchange.fetch_ohlcv(symbol, timeframe=self.timeframe, since=self.since_ms, limit=self.limit)
+            for timestamp_ms, open_, high, low, close, volume in rows:
+                bars.append(
+                    Bar(
+                        timestamp=datetime.fromtimestamp(timestamp_ms / 1000, tz=UTC),
+                        symbol=symbol,
+                        open=float(open_),
+                        high=float(high),
+                        low=float(low),
+                        close=float(close),
+                        volume=float(volume or 0.0),
+                    )
+                )
+        return sorted(bars, key=lambda bar: (bar.timestamp, bar.symbol))

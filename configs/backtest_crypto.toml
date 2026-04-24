@@ -1,0 +1,24 @@
+source = "synthetic"
+symbols = ["BTC/USDT", "ETH/USDT", "SOL/USDT"]
+strategy = "momentum_rotation"
+initial_capital = 1000
+fee_bps = 10
+slippage_bps = 5
+rows = 500
+
+[strategy_params]
+lookback = 90
+top_k = 2
+weight = 0.8
+
+[risk]
+max_position_weight = 0.25
+max_gross_exposure = 0.80
+min_cash_weight = 0.20
+max_daily_loss_pct = 0.02
+max_drawdown_pct = 0.10
+stop_loss_pct = 0.05
+take_profit_pct = 0.15
+allow_short = false
+live_trading_enabled = false
+high_volatility_scale = 0.5

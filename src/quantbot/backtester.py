@@ -1,0 +1,234 @@
+from __future__ import annotations
+
+from collections import defaultdict
+from dataclasses import dataclass
+from datetime import datetime
+
+from quantbot.indicators import realized_volatility
+from quantbot.metrics import summarize_performance
+from quantbot.models import Bar, OrderSide, PortfolioSnapshot, Position, Trade
+from quantbot.risk import RiskConfig, RiskManager
+from quantbot.strategy_base import Strategy, StrategyContext
+
+
+@dataclass
+class BacktestResult:
+    strategy_name: str
+    initial_capital: float
+    final_equity: float
+    equity_curve: list[PortfolioSnapshot]
+    trades: list[Trade]
+    metrics: dict[str, float]
+    risk_reason: str = ""
+
+
+class Backtester:
+    def __init__(
+        self,
+        initial_capital: float = 10_000.0,
+        fee_bps: float = 10.0,
+        slippage_bps: float = 5.0,
+        risk_manager: RiskManager | None = None,
+    ):
+        self.initial_capital = initial_capital
+        self.fee_bps = fee_bps
+        self.slippage_bps = slippage_bps
+        self.risk_manager = risk_manager or RiskManager(RiskConfig.student_default())
+
+    def run(self, bars: list[Bar], strategy: Strategy) -> BacktestResult:
+        if not bars:
+            raise ValueError("bars must not be empty")
+        for bar in bars:
+            bar.validate()
+
+        bars_by_time: dict[datetime, dict[str, Bar]] = defaultdict(dict)
+        for bar in bars:
+            bars_by_time[bar.timestamp][bar.symbol] = bar
+
+        history: dict[str, list[Bar]] = defaultdict(list)
+        positions: dict[str, Position] = {}
+        cash = self.initial_capital
+        trades: list[Trade] = []
+        snapshots: list[PortfolioSnapshot] = []
+        last_prices: dict[str, float] = {}
+
+        for step, timestamp in enumerate(sorted(bars_by_time)):
+            current_bars = bars_by_time[timestamp]
+            open_prices = {symbol: bar.open for symbol, bar in current_bars.items()}
+            close_prices = {symbol: bar.close for symbol, bar in current_bars.items()}
+            tradable_prices = {**last_prices, **open_prices}
+
+            pre_trade_equity = self._equity(cash, positions, tradable_prices)
+            context = StrategyContext(
+                timestamp=timestamp,
+                step=step,
+                history=history,
+                positions=positions,
+                cash=cash,
+                equity=pre_trade_equity,
+            )
+            raw_targets = strategy.generate_targets(context)
+            forced_exits = self._forced_exit_targets(current_bars, positions)
+            raw_targets.update(forced_exits)
+
+            snapshot = self._snapshot(timestamp, cash, positions, tradable_prices)
+            vols = {
+                symbol: realized_volatility([bar.close for bar in values], window=20)
+                for symbol, values in history.items()
+            }
+            targets = self.risk_manager.filter_targets(raw_targets, positions, snapshot, vols)
+            cash = self._rebalance_to_targets(
+                timestamp=timestamp,
+                cash=cash,
+                positions=positions,
+                prices=tradable_prices,
+                targets=targets,
+                trades=trades,
+            )
+
+            for symbol, bar in current_bars.items():
+                history[symbol].append(bar)
+                last_prices[symbol] = bar.close
+
+            end_snapshot = self._snapshot(timestamp, cash, positions, {**last_prices, **close_prices})
+            snapshots.append(end_snapshot)
+            self.risk_manager.update_equity(end_snapshot)
+
+        equity_values = [snapshot.equity for snapshot in snapshots]
+        metrics = summarize_performance(equity_values, trades)
+        return BacktestResult(
+            strategy_name=strategy.name,
+            initial_capital=self.initial_capital,
+            final_equity=equity_values[-1],
+            equity_curve=snapshots,
+            trades=trades,
+            metrics=metrics,
+            risk_reason=self.risk_manager.state.reason,
+        )
+
+    def _forced_exit_targets(self, current_bars: dict[str, Bar], positions: dict[str, Position]) -> dict[str, float]:
+        exits = {}
+        config = self.risk_manager.config
+        for symbol, position in positions.items():
+            if position.is_flat or symbol not in current_bars or position.avg_price <= 0:
+                continue
+            bar = current_bars[symbol]
+            if position.quantity > 0:
+                stopped = bar.low <= position.avg_price * (1.0 - config.stop_loss_pct)
+                took_profit = bar.high >= position.avg_price * (1.0 + config.take_profit_pct)
+                if stopped or took_profit:
+                    exits[symbol] = 0.0
+            elif position.quantity < 0:
+                stopped = bar.high >= position.avg_price * (1.0 + config.stop_loss_pct)
+                took_profit = bar.low <= position.avg_price * (1.0 - config.take_profit_pct)
+                if stopped or took_profit:
+                    exits[symbol] = 0.0
+        return exits
+
+    def _rebalance_to_targets(
+        self,
+        timestamp: datetime,
+        cash: float,
+        positions: dict[str, Position],
+        prices: dict[str, float],
+        targets: dict[str, float],
+        trades: list[Trade],
+    ) -> float:
+        if not targets:
+            return cash
+        equity = self._equity(cash, positions, prices)
+        for symbol, target_weight in sorted(targets.items()):
+            price = prices.get(symbol)
+            if price is None or price <= 0:
+                continue
+            position = positions.setdefault(symbol, Position(symbol=symbol))
+            current_value = position.market_value(price)
+            target_value = equity * target_weight
+            delta_value = target_value - current_value
+            if abs(delta_value) < max(1.0, equity * 0.0001):
+                continue
+
+            side = OrderSide.BUY if delta_value > 0 else OrderSide.SELL
+            execution_price = self._execution_price(price, side)
+            desired_quantity = target_value / execution_price
+            delta_quantity = desired_quantity - position.quantity
+            quantity = abs(delta_quantity)
+            notional = quantity * execution_price
+            fee = notional * (self.fee_bps / 10_000.0)
+
+            if side == OrderSide.BUY and notional + fee > cash and position.quantity >= 0:
+                affordable = max(0.0, cash / (1.0 + self.fee_bps / 10_000.0))
+                quantity = affordable / execution_price
+                notional = quantity * execution_price
+                fee = notional * (self.fee_bps / 10_000.0)
+                delta_quantity = quantity
+                if quantity <= 0:
+                    continue
+
+            old_quantity = position.quantity
+            if side == OrderSide.BUY:
+                position.quantity += quantity
+                if position.quantity > 0:
+                    if old_quantity > 0:
+                        old_value = old_quantity * position.avg_price
+                        position.avg_price = (old_value + notional) / position.quantity
+                    else:
+                        position.avg_price = execution_price
+                elif abs(position.quantity) < 1e-10:
+                    position.quantity = 0.0
+                    position.avg_price = 0.0
+                cash -= notional + fee
+            else:
+                position.quantity -= quantity
+                if position.quantity < 0:
+                    if old_quantity < 0:
+                        old_value = abs(old_quantity) * position.avg_price
+                        position.avg_price = (old_value + notional) / abs(position.quantity)
+                    else:
+                        position.avg_price = execution_price
+                elif abs(position.quantity) < 1e-10:
+                    position.quantity = 0.0
+                    position.avg_price = 0.0
+                cash += notional - fee
+
+            trades.append(
+                Trade(
+                    timestamp=timestamp,
+                    symbol=symbol,
+                    side=side,
+                    quantity=quantity,
+                    price=execution_price,
+                    fee=fee,
+                    slippage=abs(execution_price - price),
+                    reason="target_rebalance",
+                )
+            )
+        return cash
+
+    def _execution_price(self, price: float, side: OrderSide) -> float:
+        slip = self.slippage_bps / 10_000.0
+        return price * (1.0 + slip) if side == OrderSide.BUY else price * (1.0 - slip)
+
+    def _equity(self, cash: float, positions: dict[str, Position], prices: dict[str, float]) -> float:
+        return cash + sum(position.market_value(prices.get(symbol, position.avg_price)) for symbol, position in positions.items())
+
+    def _snapshot(
+        self,
+        timestamp: datetime,
+        cash: float,
+        positions: dict[str, Position],
+        prices: dict[str, float],
+    ) -> PortfolioSnapshot:
+        equity = self._equity(cash, positions, prices)
+        values = {symbol: position.market_value(prices.get(symbol, position.avg_price)) for symbol, position in positions.items()}
+        gross = sum(abs(value) for value in values.values())
+        net = sum(values.values())
+        return PortfolioSnapshot(
+            timestamp=timestamp,
+            cash=cash,
+            equity=equity,
+            gross_exposure=gross / equity if equity else 0.0,
+            net_exposure=net / equity if equity else 0.0,
+            positions={symbol: position.quantity for symbol, position in positions.items()},
+            prices={symbol: prices.get(symbol, 0.0) for symbol in positions},
+        )

@@ -1,0 +1,173 @@
+from __future__ import annotations
+
+import argparse
+from quantbot.backtester import Backtester
+from quantbot.config import BacktestConfig, load_backtest_config
+from quantbot.data import CcxtOhlcvSource, CsvDataSource, SyntheticDataSource, YahooFinanceSource
+from quantbot.execution import PaperBroker, TradingRunner
+from quantbot.reporting import write_result
+from quantbot.risk import RiskManager
+from quantbot.strategies import STRATEGIES, create_strategy
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(prog="quantbot", description="Safety-first quant trading framework")
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    subparsers.add_parser("list-strategies", help="Show implemented strategy modules")
+
+    backtest = subparsers.add_parser("backtest", help="Run a backtest")
+    backtest.add_argument("--source", choices=["synthetic", "csv", "yahoo", "ccxt"], default="synthetic")
+    backtest.add_argument("--symbols", nargs="+", default=["BTC/USDT"])
+    backtest.add_argument("--strategy", choices=sorted(STRATEGIES), default="sma_crossover")
+    backtest.add_argument("--param", action="append", default=[], help="Strategy parameter as key=value")
+    backtest.add_argument("--capital", type=float, default=1_000.0)
+    backtest.add_argument("--fee-bps", type=float, default=10.0)
+    backtest.add_argument("--slippage-bps", type=float, default=5.0)
+    backtest.add_argument("--rows", type=int, default=400)
+    backtest.add_argument("--csv-path")
+    backtest.add_argument("--out", default="reports/backtest")
+
+    run_config = subparsers.add_parser("run-config", help="Run a TOML backtest config")
+    run_config.add_argument("path")
+    run_config.add_argument("--out", default="reports/config_backtest")
+
+    paper = subparsers.add_parser("paper-plan", help="Compute paper-trading orders without live execution")
+    paper.add_argument("path", help="TOML config path")
+    paper.add_argument("--state-path", default="paper_state.json")
+
+    web = subparsers.add_parser("web", help="Run the local web dashboard")
+    web.add_argument("--host", default="127.0.0.1")
+    web.add_argument("--port", type=int, default=8765)
+
+    args = parser.parse_args()
+    if args.command == "list-strategies":
+        _print_strategies()
+    elif args.command == "backtest":
+        config = BacktestConfig(
+            source=args.source,
+            symbols=args.symbols,
+            strategy=args.strategy,
+            strategy_params=_parse_params(args.param),
+            initial_capital=args.capital,
+            fee_bps=args.fee_bps,
+            slippage_bps=args.slippage_bps,
+            csv_path=args.csv_path,
+            rows=args.rows,
+        )
+        _run_backtest(config, args.out)
+    elif args.command == "run-config":
+        _run_backtest(load_backtest_config(args.path), args.out)
+    elif args.command == "paper-plan":
+        _run_paper_plan(load_backtest_config(args.path), args.state_path)
+    elif args.command == "web":
+        from quantbot.web.server import run_server
+
+        run_server(host=args.host, port=args.port)
+
+
+def _print_strategies() -> None:
+    for name in sorted(STRATEGIES):
+        strategy_type = STRATEGIES[name]
+        print(f"{name:28} {getattr(strategy_type, 'description', '')}")
+
+
+def _run_backtest(config: BacktestConfig, output_prefix: str) -> None:
+    data_source = _build_data_source(config)
+    bars = data_source.fetch(config.symbols)
+    strategy = _build_strategy(config)
+    risk_manager = RiskManager(config.risk)
+    backtester = Backtester(
+        initial_capital=config.initial_capital,
+        fee_bps=config.fee_bps,
+        slippage_bps=config.slippage_bps,
+        risk_manager=risk_manager,
+    )
+    result = backtester.run(bars, strategy)
+    paths = write_result(result, output_prefix)
+    print(f"Strategy: {result.strategy_name}")
+    print(f"Initial capital: {result.initial_capital:,.2f}")
+    print(f"Final equity: {result.final_equity:,.2f}")
+    for key, value in result.metrics.items():
+        print(f"{key}: {value:.6f}")
+    if result.risk_reason:
+        print(f"Risk status: {result.risk_reason}")
+    print("Reports:")
+    for report_type, path in paths.items():
+        print(f"  {report_type}: {path}")
+
+
+def _run_paper_plan(config: BacktestConfig, state_path: str) -> None:
+    data_source = _build_data_source(config)
+    strategy = _build_strategy(config)
+    risk_manager = RiskManager(config.risk)
+    runner = TradingRunner(
+        data_source=data_source,
+        strategy=strategy,
+        risk_manager=risk_manager,
+        cash=config.initial_capital,
+        positions={},
+    )
+    orders = runner.target_orders(config.symbols)
+    if not orders:
+        print("No paper orders.")
+        return
+    broker = PaperBroker(state_path=state_path)
+    print("Paper orders:")
+    for symbol, side, quantity, price in orders:
+        broker.fill_price = price
+        trade = broker.place_market_order(symbol, side, quantity, reason=f"{strategy.name}_paper_plan")
+        print(f"  {trade.side.value.upper():4} {trade.symbol:12} qty={trade.quantity:.8f} price={price:.4f}")
+    print(f"Saved paper ledger: {state_path}")
+
+
+def _build_strategy(config: BacktestConfig):
+    params = dict(config.strategy_params)
+    if config.strategy == "pairs_trading":
+        if len(config.symbols) < 2:
+            raise ValueError("pairs_trading needs at least two symbols")
+        params.setdefault("base_symbol", config.symbols[0])
+        params.setdefault("quote_symbol", config.symbols[1])
+    return create_strategy(config.strategy, **params)
+
+
+def _build_data_source(config: BacktestConfig):
+    if config.source == "synthetic":
+        return SyntheticDataSource(rows=config.rows)
+    if config.source == "csv":
+        if not config.csv_path:
+            raise ValueError("csv source needs csv_path")
+        return CsvDataSource(config.csv_path)
+    if config.source == "yahoo":
+        return YahooFinanceSource()
+    if config.source == "ccxt":
+        return CcxtOhlcvSource(limit=config.rows)
+    raise ValueError(f"Unknown source: {config.source}")
+
+
+def _parse_params(raw_params: list[str]) -> dict:
+    params = {}
+    for item in raw_params:
+        if "=" not in item:
+            raise ValueError(f"Invalid parameter '{item}'. Expected key=value.")
+        key, raw_value = item.split("=", 1)
+        params[key] = _coerce_value(raw_value)
+    return params
+
+
+def _coerce_value(value: str):
+    lowered = value.lower()
+    if lowered in {"true", "false"}:
+        return lowered == "true"
+    try:
+        return int(value)
+    except ValueError:
+        pass
+    try:
+        return float(value)
+    except ValueError:
+        return value
+
+
+if __name__ == "__main__":
+    main()

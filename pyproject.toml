@@ -1,0 +1,51 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "student-quantbot"
+version = "0.1.0"
+description = "A safety-first quant trading research and paper-trading framework for crypto and stocks/ETFs."
+readme = "README.md"
+requires-python = ">=3.12"
+authors = [{ name = "Codex" }]
+dependencies = []
+
+[project.optional-dependencies]
+market = [
+  "ccxt>=4.4.0",
+  "yfinance>=0.2.54",
+  "pandas>=2.2.0",
+  "numpy>=2.0.0",
+]
+report = [
+  "plotly>=5.24.0",
+]
+dev = [
+  "pytest>=8.0.0",
+  "ruff>=0.9.0",
+]
+all = [
+  "ccxt>=4.4.0",
+  "yfinance>=0.2.54",
+  "pandas>=2.2.0",
+  "numpy>=2.0.0",
+  "plotly>=5.24.0",
+  "pytest>=8.0.0",
+  "ruff>=0.9.0",
+]
+
+[project.scripts]
+quantbot = "quantbot.cli:main"
+quantbot-web = "quantbot.web.server:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
