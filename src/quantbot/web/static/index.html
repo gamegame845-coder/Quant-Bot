@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Quantbot Dashboard</title>
+  <title>Quantbot Studio</title>
   <link rel="stylesheet" href="/app.css">
 </head>
 <body>
@@ -11,12 +11,12 @@
     <div class="brand">
       <div class="brand-mark" aria-hidden="true"></div>
       <div>
-        <h1>Quantbot</h1>
-        <p id="statusLine">대시보드 준비 중</p>
+        <h1>Quantbot Studio</h1>
+        <p id="statusLine">작업 환경 준비 중</p>
       </div>
     </div>
     <div class="top-actions">
-      <label class="mode-toggle" title="처음 쓰는 화면으로 단순화합니다">
+      <label class="mode-toggle bot-internals" title="핵심 설정만 보이도록 화면을 정리합니다">
         <input id="beginnerModeInput" type="checkbox" checked>
         초보 모드
       </label>
@@ -24,21 +24,21 @@
     </div>
   </header>
 
-  <section class="starter-strip" aria-label="초보자 흐름">
+  <section class="starter-strip bot-internals" aria-label="초보자 흐름">
     <div class="starter-step active">
       <span>1</span>
-      <strong>쉬운 시작</strong>
-      <small>연습용 자료로 안전하게 시작</small>
+      <strong>세팅</strong>
+      <small>시장과 전략을 한 번에 맞춤</small>
     </div>
     <div class="starter-step">
       <span>2</span>
-      <strong>방법 비교</strong>
-      <small>벌 수 있는 정도와 버틸 손실 확인</small>
+      <strong>비교</strong>
+      <small>후보 전략을 같은 조건으로 검토</small>
     </div>
     <div class="starter-step">
       <span>3</span>
-      <strong>모의 주문</strong>
-      <small>실제 돈 없이 주문 연습</small>
+      <strong>실행</strong>
+      <small>실제 돈 없이 주문 흐름 점검</small>
     </div>
     <div class="starter-actions">
       <select id="starterProfileSelect" title="추천 연습"></select>
@@ -50,13 +50,46 @@
   <main class="layout">
     <section class="panel controls-panel">
       <div class="panel-head">
-        <h2>연습 설정</h2>
+        <h2>자동매매 목표</h2>
         <select id="configSelect" class="advanced-only" title="설정 파일">
           <option value="">직접 고르기</option>
         </select>
       </div>
 
-      <div class="field">
+      <div class="goal-card">
+        <div class="goal-card-head">
+          <div>
+            <strong>목표 기반 자동 설정</strong>
+            <span>자본, 위험 성향, 목표를 입력하면 기본값을 정리합니다.</span>
+          </div>
+          <button class="secondary" id="goalApplyBtn" type="button">조건만 보기</button>
+        </div>
+        <div class="goal-grid">
+          <label for="goalCapitalInput">운용 금액
+            <div class="input-with-unit">
+              <input id="goalCapitalInput" type="number" min="100" step="50" value="400">
+              <span>USD</span>
+            </div>
+          </label>
+          <label for="goalRiskSelect">위험 성향
+            <select id="goalRiskSelect">
+              <option value="conservative">손실 최소화</option>
+              <option value="balanced">균형형</option>
+              <option value="growth">성장형</option>
+            </select>
+          </label>
+        </div>
+        <label for="goalTextInput">목표
+          <textarea id="goalTextInput" rows="4">400$ 달러를 넣고 이 돈을 불리고 싶다. 투자는 네가 자유롭게 분산하고, 그간의 통계와 데이터를 기반으로 최대한 로우리스크 하이리턴 방향을 추구해줘.</textarea>
+        </label>
+        <div class="goal-summary" id="goalSummary">목표를 실행하면 봇이 자본 배분, 종목 후보, 위험 제한을 자동으로 정하고 모의 자동매매를 시작합니다.</div>
+        <div class="goal-actions">
+          <button class="primary" id="goalRunBtn" type="button">목표 실행</button>
+          <button class="outline" id="autoStopBtn" type="button">자동매매 정지</button>
+        </div>
+      </div>
+
+      <div class="field bot-internals">
         <label>투자 대상</label>
         <div class="segmented preset-grid" id="marketPreset">
           <button type="button" data-preset="crypto" class="active">코인</button>
@@ -71,7 +104,7 @@
         </div>
       </div>
 
-      <div class="field">
+      <div class="field bot-internals">
         <label>가격 자료</label>
         <div class="segmented four" id="sourceSelect">
           <button type="button" data-source="synthetic" class="active">연습용</button>
@@ -82,7 +115,7 @@
         <small class="source-note" id="sourceHelp">연습용 가격 자료로 안전하게 시작합니다.</small>
       </div>
 
-      <div class="field">
+      <div class="field bot-internals">
         <label for="symbolsInput">살펴볼 종목</label>
         <input id="symbolsInput" type="text" value="BTC/USDT, ETH/USDT, SOL/USDT">
         <small class="field-help">프리셋은 빠른 시작용입니다. Yahoo 티커나 코인 거래쌍을 쉼표로 추가하면 더 넓게 시험할 수 있습니다.</small>
@@ -93,16 +126,16 @@
         <input id="csvPathInput" type="text" placeholder="data/prices.csv">
       </div>
 
-      <div class="field">
+      <div class="field bot-internals">
         <label for="strategySelect">사용할 매매 방법</label>
         <select id="strategySelect"></select>
       </div>
 
-      <div id="strategyHelp" class="help-box"></div>
+      <div id="strategyHelp" class="help-box bot-internals"></div>
 
       <div id="paramGrid" class="param-grid advanced-only"></div>
 
-      <div class="split">
+      <div class="split bot-internals">
         <div class="field">
           <label for="capitalInput">처음 굴려볼 돈</label>
           <div class="input-with-unit">
@@ -140,12 +173,12 @@
         </div>
       </div>
 
-      <div class="panel-actions">
+      <div class="panel-actions bot-internals">
         <button class="primary" id="runBtn" type="button">이 설정으로 과거 데이터 시험</button>
       </div>
     </section>
 
-    <section class="panel risk-panel">
+    <section class="panel risk-panel bot-internals">
       <div class="panel-head">
         <h2>돈 지키기 설정</h2>
         <span class="badge">실제 주문 안 함</span>
@@ -209,17 +242,17 @@
 
     <section class="panel results-panel">
       <div class="panel-head">
-        <h2>결과 보기</h2>
-        <div class="tabs" id="resultTabs">
-          <button type="button" data-tab="backtest" class="active">한 방법 결과</button>
+        <h2>자동매매 상태</h2>
+        <div class="tabs bot-internals" id="resultTabs">
+          <button type="button" data-tab="backtest">한 방법 결과</button>
           <button type="button" data-tab="compare">방법 비교</button>
-          <button type="button" data-tab="auto">자동 연습</button>
+          <button type="button" data-tab="auto" class="active">자동 연습</button>
           <button type="button" data-tab="paper">모의 주문</button>
           <button type="button" data-tab="reports">저장 기록</button>
         </div>
       </div>
 
-      <div class="tab-panel active" id="tab-backtest">
+      <div class="tab-panel" id="tab-backtest">
         <div class="result-overview" id="resultOverview"></div>
         <div class="result-infographics" id="resultInfographics"></div>
         <div class="result-guide" id="resultGuide"></div>
@@ -293,7 +326,7 @@
         </div>
       </div>
 
-      <div class="tab-panel" id="tab-auto">
+      <div class="tab-panel active" id="tab-auto">
         <div class="auto-control-bar">
           <div class="auto-status-card" id="autoStatusCard">
             <span>자동 연습 상태</span>
@@ -306,7 +339,7 @@
             <button class="secondary" id="autoStartBtn" type="button">자동 연습 시작</button>
             <button class="outline" id="autoTickBtn" type="button">지금 확인</button>
             <button class="outline" id="autoResetBtn" type="button">연습 기록 비우기</button>
-            <button class="danger" id="autoStopBtn" type="button">긴급 정지</button>
+            <button class="danger bot-internals" type="button">긴급 정지</button>
           </div>
         </div>
 

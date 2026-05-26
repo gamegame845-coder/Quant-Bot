@@ -17,6 +17,7 @@ from quantbot.backtester import Backtester, BacktestResult
 from quantbot.config import BacktestConfig, load_backtest_config
 from quantbot.data import CcxtOhlcvSource, CsvDataSource, SyntheticDataSource, YahooFinanceSource, clean_bars
 from quantbot.execution import PaperBroker, TradingRunner
+from quantbot.goals import build_goal_plan
 from quantbot.monitoring import build_health_report, serialize_health
 from quantbot.reporting import write_result
 from quantbot.risk import RiskConfig, RiskManager
@@ -80,6 +81,9 @@ def create_handler(project_root: Path):
                 if parsed.path == "/api/paper-plan":
                     self._send_json(run_dashboard_paper_plan(payload, project_root))
                     return
+                if parsed.path == "/api/goal-plan":
+                    self._send_json({"plan": build_goal_plan(payload).to_payload()})
+                    return
                 if parsed.path == "/api/auto/start":
                     self._send_json(start_auto_trader(payload, project_root))
                     return
@@ -132,7 +136,7 @@ def create_handler(project_root: Path):
                 self._send_json({"error": "Not found"}, status=HTTPStatus.NOT_FOUND)
                 return
             data = path.read_bytes()
-            content_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+            content_type = static_content_type(path)
             self.send_response(HTTPStatus.OK)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(data)))
@@ -140,6 +144,20 @@ def create_handler(project_root: Path):
             self.wfile.write(data)
 
     return QuantbotHandler
+
+
+def static_content_type(path: Path) -> str:
+    overrides = {
+        ".js": "text/javascript; charset=utf-8",
+        ".css": "text/css; charset=utf-8",
+        ".html": "text/html; charset=utf-8",
+        ".svg": "image/svg+xml",
+        ".woff": "font/woff",
+        ".woff2": "font/woff2",
+    }
+    if path.suffix.lower() in overrides:
+        return overrides[path.suffix.lower()]
+    return mimetypes.guess_type(path.name)[0] or "application/octet-stream"
 
 
 def build_bootstrap_payload(project_root: Path) -> dict:
@@ -536,9 +554,9 @@ def operations_status() -> list[dict]:
             "plain": "텔레그램/디스코드/이메일 알림, SQLite 저장, 환율/세금 계산 뼈대를 제공합니다.",
         },
         {
-            "name": "실거래 연결",
+            "name": "브로커 연결",
             "status": "locked",
-            "plain": "API 키와 별도 허용값이 없으면 실제 주문은 막혀 있습니다.",
+            "plain": "토스증권 등 실거래 API는 어댑터 승인, 키, 최종 안전장치가 없으면 막혀 있습니다.",
         },
     ]
 
@@ -553,6 +571,9 @@ def environment_hints() -> list[dict]:
         {"key": "ALERT_WEBHOOK_URL", "plain": "일반 웹훅 알림"},
         {"key": "SMTP_HOST / ALERT_EMAIL_TO", "plain": "이메일 알림"},
         {"key": "CCXT_API_KEY / CCXT_API_SECRET", "plain": "거래소 계정 연결"},
+        {"key": "TOSS_SECURITIES_API_BASE_URL", "plain": "토스증권 API 공식 문서 확인 후 엔드포인트 연결"},
+        {"key": "TOSS_SECURITIES_ACCESS_TOKEN", "plain": "토스증권 계좌 접근 토큰 자리"},
+        {"key": "TOSS_SECURITIES_ACCOUNT_ID", "plain": "토스증권 주문 계좌 식별자 자리"},
         {"key": "TRADING_LIVE_ENABLED=true", "plain": "실거래 잠금 해제용 최종 안전장치"},
     ]
 

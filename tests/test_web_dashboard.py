@@ -4,6 +4,7 @@ from unittest.mock import patch
 
 from quantbot.web.server import (
     build_bootstrap_payload,
+    build_goal_plan,
     run_dashboard_backtest,
     run_dashboard_compare,
     run_dashboard_paper_plan,
@@ -88,6 +89,31 @@ class WebDashboardTests(unittest.TestCase):
         self.assertEqual(response["rows"], [])
         self.assertGreaterEqual(len(response["errors"]), 1)
         self.assertIn("notice", response)
+
+    def test_goal_plan_prepares_small_conservative_account(self):
+        plan = build_goal_plan(
+            {
+                "capital": 500,
+                "riskLevel": "conservative",
+                "goal": "최대한 손실을 적게 하면서 안정적인 고수익",
+                "source": "synthetic",
+            }
+        ).to_payload()
+        self.assertEqual(plan["initialCapital"], 500)
+        self.assertEqual(plan["source"], "synthetic")
+        self.assertLessEqual(plan["risk"]["max_position_weight"], 0.16)
+        self.assertGreaterEqual(plan["risk"]["min_cash_weight"], 0.35)
+        self.assertIn("inverse_volatility", plan["compareStrategies"])
+
+    def test_goal_plan_reads_capital_from_goal_text(self):
+        plan = build_goal_plan(
+            {
+                "goal": "400$ 달러를 넣고 최대한 로우리스크 하이리턴으로 돈을 불리고 싶다",
+                "source": "synthetic",
+            }
+        ).to_payload()
+        self.assertEqual(plan["initialCapital"], 400)
+        self.assertLessEqual(plan["risk"]["max_drawdown_pct"], 0.075)
 
 
 if __name__ == "__main__":

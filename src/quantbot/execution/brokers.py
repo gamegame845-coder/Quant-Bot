@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 import os
+import urllib.error
+import urllib.request
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -116,3 +118,73 @@ class InteractiveBrokersScaffold:
             "Interactive Brokers execution is intentionally a scaffold. Add ib_insync, "
             "connect to TWS/Gateway paper account first, then map this method to IBKR orders."
         )
+
+
+@dataclass
+class TossSecuritiesScaffold:
+    risk_manager: RiskManager
+    dry_run: bool = True
+    base_url: str | None = None
+    access_token: str | None = None
+    account_id: str | None = None
+
+    def configured(self) -> bool:
+        return bool(self._base_url() and self._access_token() and self._account_id())
+
+    def place_market_order(self, symbol: str, side: OrderSide, quantity: float, reason: str = "") -> Trade:
+        if quantity <= 0:
+            raise ValueError("quantity must be positive")
+        if self.dry_run:
+            return Trade(
+                timestamp=datetime.now(tz=UTC),
+                symbol=symbol,
+                side=side,
+                quantity=quantity,
+                price=0.0,
+                fee=0.0,
+                slippage=0.0,
+                reason=reason or "toss_dry_run",
+            )
+        if os.getenv("TRADING_LIVE_ENABLED", "false").lower() != "true":
+            raise RuntimeError("Live trading is disabled by TRADING_LIVE_ENABLED.")
+        self.risk_manager.enforce_live_permission()
+        if not self.configured():
+            raise RuntimeError(
+                "Toss Securities API is not configured. Set TOSS_SECURITIES_API_BASE_URL, "
+                "TOSS_SECURITIES_ACCESS_TOKEN, and TOSS_SECURITIES_ACCOUNT_ID after confirming "
+                "the official Toss Securities API contract."
+            )
+        raise NotImplementedError(
+            "Toss Securities order mapping is intentionally not hard-coded yet. "
+            "Once official endpoint, authentication, symbol, and order schemas are confirmed, "
+            "map this method to _post_json()."
+        )
+
+    def _post_json(self, path: str, payload: dict) -> dict:
+        url = f"{self._base_url().rstrip('/')}/{path.lstrip('/')}"
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        request = urllib.request.Request(
+            url,
+            data=body,
+            headers={
+                "Authorization": f"Bearer {self._access_token()}",
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=10) as response:
+                raw = response.read().decode("utf-8")
+        except urllib.error.URLError as exc:
+            raise RuntimeError(f"Toss Securities API request failed: {exc}") from exc
+        return json.loads(raw) if raw else {}
+
+    def _base_url(self) -> str:
+        return self.base_url or os.getenv("TOSS_SECURITIES_API_BASE_URL", "")
+
+    def _access_token(self) -> str:
+        return self.access_token or os.getenv("TOSS_SECURITIES_ACCESS_TOKEN", "")
+
+    def _account_id(self) -> str:
+        return self.account_id or os.getenv("TOSS_SECURITIES_ACCOUNT_ID", "")

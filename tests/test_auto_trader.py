@@ -10,6 +10,9 @@ from quantbot.auto_trader import (
     score_candidates,
 )
 from quantbot.data import SyntheticDataSource
+from quantbot.execution import TossSecuritiesScaffold
+from quantbot.models import OrderSide
+from quantbot.risk import RiskManager
 
 
 class AutoTraderTests(unittest.TestCase):
@@ -48,6 +51,12 @@ class AutoTraderTests(unittest.TestCase):
     def test_asset_images_prefer_real_logo_sources(self):
         self.assertIn("stock_logo/AAPL.png", asset_image_path("AAPL"))
         self.assertIn("cryptocurrency-icons", asset_image_path("BTC/USDT"))
+
+    def test_toss_scaffold_is_dry_run_by_default(self):
+        broker = TossSecuritiesScaffold(risk_manager=RiskManager())
+        trade = broker.place_market_order("SPY", OrderSide.BUY, 1.0)
+        self.assertEqual(trade.reason, "toss_dry_run")
+        self.assertFalse(broker.configured())
 
 
 if __name__ == "__main__":

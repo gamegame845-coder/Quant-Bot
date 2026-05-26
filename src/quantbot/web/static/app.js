@@ -2,7 +2,7 @@ const app = {
   bootstrap: null,
   source: "synthetic",
   preset: "crypto",
-  activeTab: "backtest",
+  activeTab: "auto",
   equityCurve: [],
   compareRows: [],
   beginnerMode: true,
@@ -94,6 +94,12 @@ const elements = {
   canvas: $("#equityCanvas"),
   compareCanvas: $("#compareCanvas"),
   toast: $("#toast"),
+  goalApply: $("#goalApplyBtn"),
+  goalRun: $("#goalRunBtn"),
+  goalCapital: $("#goalCapitalInput"),
+  goalRisk: $("#goalRiskSelect"),
+  goalText: $("#goalTextInput"),
+  goalSummary: $("#goalSummary"),
 };
 
 const riskMap = {
@@ -128,6 +134,8 @@ function wireEvents() {
   elements.refresh.addEventListener("click", loadBootstrap);
   elements.beginnerMode.addEventListener("change", toggleBeginnerMode);
   elements.starter.addEventListener("click", applySelectedStarterProfile);
+  elements.goalApply.addEventListener("click", applyGoalPlan);
+  elements.goalRun.addEventListener("click", runGoalAutoTrading);
   elements.starterCompare.addEventListener("click", async () => {
     applySelectedStarterProfile();
     await runCompare();
@@ -191,6 +199,83 @@ async function loadBootstrap() {
   renderEmptyState();
   await loadAutoStatus(false);
   setStatus("준비 완료");
+}
+
+async function applyGoalPlan() {
+  await withBusy(elements.goalApply, "정리 중", async () => {
+    const data = await requestGoalPlan();
+    applyPlan(data.plan);
+    showToast("목표에 맞춘 자동 설정을 적용했습니다");
+    setStatus("목표 기반 설정 완료");
+  });
+}
+
+async function runGoalAutoTrading() {
+  await withBusy(elements.goalRun, "실행 중", async () => {
+    setStatus("목표 해석 및 자동매매 준비 중");
+    const data = await requestGoalPlan();
+    applyPlan(data.plan);
+    const status = await request("/api/auto/start", {
+      method: "POST",
+      body: JSON.stringify(planToAutoPayload(data.plan)),
+    });
+    renderAutoStatus(status);
+    switchTab("auto");
+    showToast("목표에 맞춰 모의 자동매매를 시작했습니다");
+    setStatus("목표 자동매매 실행 중");
+  });
+}
+
+function requestGoalPlan() {
+  return request("/api/goal-plan", {
+    method: "POST",
+    body: JSON.stringify({
+      capital: Number(elements.goalCapital.value || 0),
+      riskLevel: elements.goalRisk.value,
+      goal: elements.goalText.value,
+      market: "auto",
+      source: app.source,
+    }),
+  });
+}
+
+function planToAutoPayload(plan) {
+  return {
+    source: plan.source,
+    symbols: plan.symbols,
+    initialCapital: plan.initialCapital,
+    rows: plan.rows,
+    topK: plan.topK,
+    intervalSeconds: plan.intervalSeconds,
+    feeBps: plan.feeBps,
+    slippageBps: plan.slippageBps,
+    risk: plan.risk,
+  };
+}
+
+function applyPlan(plan) {
+  if (!plan) return;
+  setSource(plan.source || "synthetic", { silent: true, syncPreset: false });
+  elements.symbols.value = (plan.symbols || []).join(", ");
+  syncPresetButtonToSymbols(selectedSymbols());
+  elements.strategy.value = plan.strategy || elements.strategy.value;
+  $("#capitalInput").value = plan.initialCapital ?? Number(elements.goalCapital.value || 500);
+  $("#rowsInput").value = plan.rows ?? 360;
+  $("#feeInput").value = plan.feeBps ?? 8;
+  $("#slippageInput").value = plan.slippageBps ?? 4;
+  if (elements.autoTopK) elements.autoTopK.value = plan.topK ?? 3;
+  if (elements.autoInterval) elements.autoInterval.value = plan.intervalSeconds ?? 30;
+  for (const [key, selector] of Object.entries(riskMap)) {
+    if (plan.risk?.[key] !== undefined) $(selector).value = plan.risk[key];
+  }
+  $("#riskAllowShort").checked = Boolean(plan.risk?.allow_short);
+  checkCompareStrategies(plan.compareStrategies || app.bootstrap?.defaultCompareStrategies || []);
+  renderParams();
+  updateCompareSelectionNote();
+  if (elements.goalSummary) {
+    const guardrail = (plan.guardrails || [])[0] || "모의 자동연습으로 먼저 검증합니다.";
+    elements.goalSummary.textContent = `${plan.label}: ${plan.summary} ${guardrail}`;
+  }
 }
 
 function renderStrategies() {
@@ -1006,8 +1091,8 @@ function drawEquity(points) {
     return;
   }
   const values = points.map((point) => point.equity);
-  drawLine(ctx, values, "#2563eb", width, height);
-  ctx.fillStyle = "#374151";
+  drawLine(ctx, values, "#1d8f8a", width, height);
+  ctx.fillStyle = "#334050";
   ctx.fillText(formatMoney(Math.max(...values)), 18, 24);
   ctx.fillText(formatMoney(Math.min(...values)), 18, height - 10);
 }
@@ -1029,12 +1114,12 @@ function drawCompare(rows) {
     const label = row.label || row.strategy;
     const x = 150;
     const barWidth = ((width - x - 32) * row.balanceScore) / maxScore;
-    const fill = index === 0 ? "#188653" : index < 3 ? "#2563eb" : "#b7791f";
-    ctx.fillStyle = "#374151";
+    const fill = index === 0 ? "#16845c" : index < 3 ? "#1d8f8a" : "#b77717";
+    ctx.fillStyle = "#334050";
     ctx.fillText(label.slice(0, 16), 16, y + barHeight - 7);
-    roundedRect(ctx, x, y, width - x - 20, barHeight, 6, "#edf2f7");
+    roundedRect(ctx, x, y, width - x - 20, barHeight, 6, "#edf3f5");
     roundedRect(ctx, x, y, Math.max(6, barWidth), barHeight, 6, fill);
-    ctx.fillStyle = "#1f2937";
+    ctx.fillStyle = "#18202a";
     ctx.fillText(formatNumber(row.balanceScore, 1), x + Math.max(8, barWidth) + 8, y + barHeight - 7);
   });
 }
@@ -1053,14 +1138,14 @@ function prepareCanvas(canvas, height) {
   const ctx = canvas.getContext("2d");
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, width, height);
-  ctx.fillStyle = "#fbfcfe";
+  ctx.fillStyle = "#f9fbfc";
   ctx.fillRect(0, 0, width, height);
   ctx.font = '12px "Pretendard", "Inter", "Segoe UI", "Apple SD Gothic Neo", "Noto Sans KR", Arial, sans-serif';
   return ctx;
 }
 
 function drawGrid(ctx, width, height) {
-  ctx.strokeStyle = "#e2e8f0";
+  ctx.strokeStyle = "#dde6ec";
   ctx.lineWidth = 1;
   for (let i = 1; i < 5; i += 1) {
     const y = (height / 5) * i;
