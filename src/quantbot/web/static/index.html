@@ -67,7 +67,7 @@
         <div class="goal-grid">
           <label for="goalCapitalInput">운용 금액
             <div class="input-with-unit">
-              <input id="goalCapitalInput" type="number" min="100" step="50" value="400">
+              <input id="goalCapitalInput" type="number" min="100" step="50" value="500">
               <span>USD</span>
             </div>
           </label>
@@ -80,7 +80,7 @@
           </label>
         </div>
         <label for="goalTextInput">목표
-          <textarea id="goalTextInput" rows="4">400$ 달러를 넣고 이 돈을 불리고 싶다. 투자는 네가 자유롭게 분산하고, 그간의 통계와 데이터를 기반으로 최대한 로우리스크 하이리턴 방향을 추구해줘.</textarea>
+          <textarea id="goalTextInput" rows="4">500$ 달러를 넣고 이 돈을 불리고 싶다. 투자는 네가 자유롭게 분산하고, 그간의 통계와 데이터를 기반으로 최대한 로우리스크 하이리턴 방향을 추구해줘.</textarea>
         </label>
         <div class="goal-summary" id="goalSummary">목표를 실행하면 봇이 자본 배분, 종목 후보, 위험 제한을 자동으로 정하고 모의 자동매매를 시작합니다.</div>
         <div class="goal-actions">
@@ -343,8 +343,40 @@
           </div>
         </div>
 
+        <div class="portfolio-brief" id="portfolioBrief"></div>
+        <div class="holdings-panel" id="holdingsPanel"></div>
+        <div class="recent-trades-panel" id="recentTradesPanel"></div>
+
+        <div class="table-title auto-section-title">
+          <div>
+            <strong>다음 매수 후보</strong>
+            <span>봇이 보고 있는 후보입니다. 종목을 누르면 500 USD 기준 가격 추이를 확인합니다.</span>
+          </div>
+        </div>
         <div class="asset-card-grid" id="autoAssetCards"></div>
 
+        <div class="trend-panel">
+          <div class="trend-head">
+            <div class="trend-title">
+              <span>500 USD 모의 추적</span>
+              <strong id="trendSymbolTitle">종목 대기</strong>
+              <small id="trendMeta">가격 추이를 준비 중입니다.</small>
+            </div>
+            <div class="trend-controls">
+              <select id="trendSymbolSelect" title="추적 종목"></select>
+              <button class="ghost" id="trendRefreshBtn" type="button">갱신</button>
+            </div>
+          </div>
+          <div class="trend-stats" id="trendStats"></div>
+          <canvas id="trendCanvas" width="900" height="260"></canvas>
+        </div>
+
+        <div class="table-title auto-section-title">
+          <div>
+            <strong>후보 상세</strong>
+            <span>현재 조건에서 계산한 관심 점수와 목표 비중입니다.</span>
+          </div>
+        </div>
         <div class="table-wrap compare-table-wrap">
           <table>
             <thead>
@@ -365,7 +397,7 @@
 
         <div class="table-title">
           <div>
-            <strong>자동 연습 주문 기록</strong>
+            <strong>전체 거래 내역</strong>
             <span>자동으로 판단한 모의 주문 내역입니다.</span>
           </div>
         </div>

@@ -5,6 +5,7 @@ from unittest.mock import patch
 from quantbot.web.server import (
     build_bootstrap_payload,
     build_goal_plan,
+    run_market_trend,
     run_dashboard_backtest,
     run_dashboard_compare,
     run_dashboard_paper_plan,
@@ -114,6 +115,24 @@ class WebDashboardTests(unittest.TestCase):
         ).to_payload()
         self.assertEqual(plan["initialCapital"], 400)
         self.assertLessEqual(plan["risk"]["max_drawdown_pct"], 0.075)
+
+    def test_market_trend_simulates_capital_against_symbol(self):
+        trend = run_market_trend(
+            {
+                "source": "synthetic",
+                "symbol": "BTC/USDT",
+                "symbols": ["BTC/USDT"],
+                "capital": 500,
+                "rows": 80,
+            },
+            Path.cwd(),
+        )
+        self.assertEqual(trend["symbol"], "BTC/USDT")
+        self.assertEqual(trend["capital"], 500)
+        self.assertGreater(trend["quantity"], 0)
+        self.assertGreater(trend["latestValue"], 0)
+        self.assertGreaterEqual(len(trend["points"]), 30)
+        self.assertIn("profitPct", trend)
 
 
 if __name__ == "__main__":

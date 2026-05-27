@@ -84,6 +84,9 @@ def create_handler(project_root: Path):
                 if parsed.path == "/api/goal-plan":
                     self._send_json({"plan": build_goal_plan(payload).to_payload()})
                     return
+                if parsed.path == "/api/market/trend":
+                    self._send_json(run_market_trend(payload, project_root))
+                    return
                 if parsed.path == "/api/auto/start":
                     self._send_json(start_auto_trader(payload, project_root))
                     return
@@ -217,6 +220,111 @@ def stop_auto_trader(payload: dict, project_root: Path) -> dict:
 def reset_auto_trader(payload: dict, project_root: Path) -> dict:
     config = AutoTradeConfig.from_payload(payload) if payload else None
     return get_auto_session(project_root).reset(config)
+
+
+def run_market_trend(payload: dict, project_root: Path) -> dict:
+    symbols = normalize_symbols(payload.get("symbols") or payload.get("symbol") or ["BTC/USDT"])
+    symbol = str(payload.get("symbol") or symbols[0]).strip()
+    if not symbol:
+        raise ValueError("추적할 종목을 하나 이상 입력해주세요")
+
+    capital = max(1.0, float(payload.get("capital", 500.0)))
+    rows = max(30, min(500, int(payload.get("rows", 180))))
+    requested_source = str(payload.get("source", "auto"))
+    source = infer_market_trend_source(requested_source, symbol)
+    notice = ""
+
+    try:
+        bars = fetch_market_trend_bars(symbol, source, rows, payload, project_root)
+    except Exception as exc:
+        if source == "synthetic":
+            raise
+        notice = f"{market_trend_source_label(source)} 자료를 가져오지 못해 연습용 추이로 표시합니다. {exc}"
+        source = "synthetic"
+        bars = fetch_market_trend_bars(symbol, source, rows, payload, project_root)
+
+    bars = [bar for bar in bars if bar.symbol == symbol]
+    bars, _report = clean_bars(bars)
+    bars = sorted(bars, key=lambda item: item.timestamp)[-rows:]
+    if not bars:
+        raise ValueError(f"{symbol} 가격 추이를 만들 수 없습니다. 종목 코드와 자료 종류를 확인해주세요.")
+
+    first_price = bars[0].close
+    latest_price = bars[-1].close
+    quantity = capital / first_price if first_price > 0 else 0.0
+    latest_value = quantity * latest_price
+    profit = latest_value - capital
+    return {
+        "symbol": symbol,
+        "source": source,
+        "sourceLabel": market_trend_source_label(source),
+        "capital": capital,
+        "quantity": quantity,
+        "firstPrice": first_price,
+        "latestPrice": latest_price,
+        "latestValue": latest_value,
+        "profit": profit,
+        "profitPct": profit / capital if capital else 0.0,
+        "updatedAt": datetime.now(tz=UTC).isoformat(),
+        "image": asset_image_path(symbol),
+        "notice": notice,
+        "points": [
+            {
+                "timestamp": bar.timestamp.isoformat(),
+                "price": bar.close,
+                "value": quantity * bar.close,
+            }
+            for bar in bars
+        ],
+    }
+
+
+def infer_market_trend_source(source: str, symbol: str) -> str:
+    normalized = source.lower()
+    if normalized == "auto":
+        return "ccxt" if "/" in symbol else "yahoo"
+    if normalized in {"yahoo", "ccxt", "csv", "synthetic"}:
+        return normalized
+    return "synthetic"
+
+
+def fetch_market_trend_bars(
+    symbol: str,
+    source: str,
+    rows: int,
+    payload: dict,
+    project_root: Path,
+) -> list:
+    if source == "synthetic":
+        return SyntheticDataSource(rows=rows).fetch([symbol])
+    if source == "csv":
+        csv_path = payload.get("csvPath")
+        if not csv_path:
+            raise ValueError("CSV 경로가 필요합니다.")
+        path = (project_root / str(csv_path)).resolve()
+        if not is_relative_to(path, project_root.resolve()):
+            raise ValueError("가격 파일 위치가 프로젝트 밖입니다")
+        return CsvDataSource(path).fetch([symbol])
+    if source == "yahoo":
+        start = (datetime.now(tz=UTC) - timedelta(days=7)).date().isoformat()
+        bars = YahooFinanceSource(start=start, interval="5m").fetch([symbol])
+        if len(bars) < 10:
+            start = (datetime.now(tz=UTC) - timedelta(days=max(rows * 2, 365))).date().isoformat()
+            bars = YahooFinanceSource(start=start, interval="1d").fetch([symbol])
+        return bars
+    if source == "ccxt":
+        return CcxtOhlcvSource(timeframe="5m", limit=rows).fetch([symbol])
+    raise ValueError(f"알 수 없는 가격 자료입니다: {source}")
+
+
+def market_trend_source_label(source: str) -> str:
+    labels = {
+        "synthetic": "연습용",
+        "yahoo": "주식 실시간",
+        "ccxt": "코인 실시간",
+        "csv": "내 파일",
+    }
+    return labels.get(source, source)
 
 
 def market_presets() -> dict[str, list[str]]:
