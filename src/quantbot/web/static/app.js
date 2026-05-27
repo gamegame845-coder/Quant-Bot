@@ -487,7 +487,7 @@ function syncPresetButtonToSymbols(symbols = selectedSymbols()) {
 }
 
 function syncPresetForSource(source, options = {}) {
-  const preset = source === "yahoo" ? "all_us" : source === "ccxt" ? "all_crypto" : "";
+  const preset = source === "auto" ? "all_assets" : source === "yahoo" ? "all_us" : source === "ccxt" ? "all_crypto" : "";
   if (!preset) return;
   const symbols = selectedSymbols();
   const hasCrypto = symbols.some((symbol) => symbol.includes("/"));

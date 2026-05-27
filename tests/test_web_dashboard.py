@@ -116,6 +116,22 @@ class WebDashboardTests(unittest.TestCase):
         self.assertEqual(plan["initialCapital"], 400)
         self.assertLessEqual(plan["risk"]["max_drawdown_pct"], 0.075)
 
+    def test_goal_plan_wide_scan_uses_broader_auto_universe(self):
+        plan = build_goal_plan(
+            {
+                "capital": 500,
+                "riskLevel": "balanced",
+                "goal": "전체 시장의 트렌드와 차트, 통계 데이터를 보고 지속적으로 자동매매",
+                "source": "synthetic",
+            }
+        ).to_payload()
+        self.assertEqual(plan["source"], "auto")
+        self.assertGreaterEqual(len(plan["symbols"]), 30)
+        self.assertTrue(any("/" in symbol for symbol in plan["symbols"]))
+        self.assertTrue(any("/" not in symbol for symbol in plan["symbols"]))
+        self.assertGreaterEqual(plan["topK"], 5)
+        self.assertIn("트렌드", plan["summary"])
+
     def test_market_trend_simulates_capital_against_symbol(self):
         trend = run_market_trend(
             {

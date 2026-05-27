@@ -6,6 +6,56 @@ from dataclasses import asdict, dataclass
 from quantbot.risk import RiskConfig
 
 
+BROAD_US_MARKET = [
+    "SPY",
+    "QQQ",
+    "DIA",
+    "IWM",
+    "VTI",
+    "SCHD",
+    "TLT",
+    "IEF",
+    "SHY",
+    "GLD",
+    "SLV",
+    "XLK",
+    "XLF",
+    "XLV",
+    "XLE",
+    "XLY",
+    "XLU",
+    "SMH",
+    "SOXX",
+    "AAPL",
+    "MSFT",
+    "NVDA",
+    "AMZN",
+    "GOOGL",
+    "META",
+    "AVGO",
+    "TSLA",
+    "JPM",
+    "V",
+    "COST",
+    "WMT",
+]
+
+BROAD_CRYPTO_MARKET = [
+    "BTC/USDT",
+    "ETH/USDT",
+    "SOL/USDT",
+    "BNB/USDT",
+    "XRP/USDT",
+    "ADA/USDT",
+    "AVAX/USDT",
+    "LINK/USDT",
+    "DOGE/USDT",
+    "TRX/USDT",
+    "DOT/USDT",
+    "LTC/USDT",
+]
+
+
 @dataclass(frozen=True)
 class GoalPlan:
     label: str
@@ -51,6 +101,7 @@ def build_goal_plan(payload: dict) -> GoalPlan:
     risk_level = str(payload.get("riskLevel") or payload.get("risk_level") or "conservative").lower()
     goal_text = goal_text_raw.lower()
     market = str(payload.get("market") or "auto").lower()
+    wide_scan = _wants_wide_scan(goal_text)
 
     if any(token in goal_text for token in ["공격", "고수익", "수익률", "불리", "aggressive", "high return"]):
         risk_level = "balanced" if risk_level == "conservative" else risk_level
@@ -60,8 +111,9 @@ def build_goal_plan(payload: dict) -> GoalPlan:
     if risk_level not in {"conservative", "balanced", "growth"}:
         risk_level = "conservative"
 
-    source = "synthetic" if str(payload.get("source") or "synthetic") == "synthetic" else "yahoo"
-    symbols = _symbols_for(market, risk_level)
+    requested_source = str(payload.get("source") or "synthetic").lower()
+    source = _source_for_goal(requested_source, wide_scan)
+    symbols = _symbols_for(market, risk_level, wide_scan, goal_text)
 
     if risk_level == "growth":
         risk = RiskConfig(
@@ -77,7 +129,7 @@ def build_goal_plan(payload: dict) -> GoalPlan:
             high_volatility_scale=0.45,
         )
         strategy = "momentum_rotation"
-        top_k = 4
+        top_k = 6 if wide_scan else 4
         label = "성장형 자동 설정"
     elif risk_level == "balanced":
         risk = RiskConfig(
@@ -93,7 +145,7 @@ def build_goal_plan(payload: dict) -> GoalPlan:
             high_volatility_scale=0.40,
         )
         strategy = "vol_scaled_momentum"
-        top_k = 3
+        top_k = 5 if wide_scan else 3
         label = "균형형 자동 설정"
     else:
         risk = RiskConfig(
@@ -109,7 +161,7 @@ def build_goal_plan(payload: dict) -> GoalPlan:
             high_volatility_scale=0.35,
         )
         strategy = "inverse_volatility"
-        top_k = 3
+        top_k = 4 if wide_scan else 3
         label = "안정 우선 자동 설정"
 
     compare_strategies = [
@@ -119,10 +171,15 @@ def build_goal_plan(payload: dict) -> GoalPlan:
         "factor_blend",
         "rsi_mean_reversion",
     ]
+    scan_summary = (
+        f"{len(symbols)}개 후보를 트렌드, 변동성, 낙폭, RSI 기준으로 계속 점검합니다. "
+        if wide_scan
+        else ""
+    )
     summary = (
         f"{capital:,.0f}달러 기준으로 현금 {risk.min_cash_weight:.0%} 이상을 남기고, "
-        f"한 종목 비중을 {risk.max_position_weight:.0%} 이하로 제한합니다."
-    )
+        f"한 종목 비중을 {risk.max_position_weight:.0%} 이하로 제한합니다. {scan_summary}"
+    ).strip()
     guardrails = [
         "실거래 전 최소 30회 이상 모의 자동연습 결과를 확인합니다.",
         "하루 손실 한도에 닿으면 자동으로 신규 매수를 멈추도록 설계합니다.",
@@ -146,7 +203,20 @@ def build_goal_plan(payload: dict) -> GoalPlan:
     )
 
 
-def _symbols_for(market: str, risk_level: str) -> list[str]:
+def _symbols_for(market: str, risk_level: str, wide_scan: bool, goal_text: str) -> list[str]:
+    if wide_scan:
+        wants_crypto = any(token in goal_text for token in ["코인", "crypto", "coin", "비트", "알트"])
+        wants_equity = any(token in goal_text for token in ["주식", "etf", "미국", "nasdaq", "s&p"])
+        if wants_crypto and not wants_equity:
+            return BROAD_CRYPTO_MARKET
+        if wants_equity and not wants_crypto:
+            return BROAD_US_MARKET
+        if risk_level == "growth":
+            return BROAD_US_MARKET + BROAD_CRYPTO_MARKET
+        if risk_level == "balanced":
+            return BROAD_US_MARKET[:27] + BROAD_CRYPTO_MARKET[:10]
+        return BROAD_US_MARKET[:22] + BROAD_CRYPTO_MARKET[:6]
+
     if market == "auto":
         if risk_level == "growth":
             return ["SPY", "QQQ", "SMH", "XLK", "TLT", "GLD", "SCHD"]
@@ -159,6 +229,40 @@ def _symbols_for(market: str, risk_level: str) -> list[str]:
     if risk_level == "balanced":
         return ["SPY", "QQQ", "TLT", "GLD", "SCHD", "VTI"]
     return ["SPY", "SCHD", "TLT", "GLD", "SHY"]
+
+
+def _wants_wide_scan(goal_text: str) -> bool:
+    return any(
+        token in goal_text
+        for token in [
+            "전체",
+            "전반",
+            "시장",
+            "넓게",
+            "트렌드",
+            "차트",
+            "통계",
+            "데이터",
+            "지속",
+            "계속",
+            "자동매매",
+            "스캔",
+            "universe",
+            "market",
+            "trend",
+            "chart",
+            "data",
+            "statistics",
+        ]
+    )
+
+
+def _source_for_goal(requested_source: str, wide_scan: bool) -> str:
+    if wide_scan:
+        return "auto"
+    if requested_source in {"yahoo", "ccxt", "csv", "auto"}:
+        return requested_source
+    return "synthetic"
 
 
 def _positive_float(value: object, fallback: float) -> float:

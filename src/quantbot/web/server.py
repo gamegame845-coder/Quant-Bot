@@ -15,7 +15,14 @@ from urllib.parse import parse_qs, urlparse
 from quantbot.auto_trader import AutoTradeConfig, PaperAutoTrader, asset_image_path
 from quantbot.backtester import Backtester, BacktestResult
 from quantbot.config import BacktestConfig, load_backtest_config
-from quantbot.data import CcxtOhlcvSource, CsvDataSource, SyntheticDataSource, YahooFinanceSource, clean_bars
+from quantbot.data import (
+    AutoRouteDataSource,
+    CcxtOhlcvSource,
+    CsvDataSource,
+    SyntheticDataSource,
+    YahooFinanceSource,
+    clean_bars,
+)
 from quantbot.execution import PaperBroker, TradingRunner
 from quantbot.goals import build_goal_plan
 from quantbot.monitoring import build_health_report, serialize_health
@@ -580,6 +587,11 @@ def data_source_status() -> dict:
             "label": "연습용",
             "note": "설치 없이 바로 쓸 수 있는 연습용 가격 자료입니다.",
         },
+        "auto": {
+            "available": True,
+            "label": "자동 자료",
+            "note": "종목별로 주식/ETF는 Yahoo, 코인은 거래소 자료를 우선 사용하고 실패하면 연습용 자료로 보완합니다.",
+        },
         "yahoo": {
             "available": importlib.util.find_spec("yfinance") is not None,
             "label": "주식 자료",
@@ -935,6 +947,8 @@ def build_data_source(config: BacktestConfig):
         return YahooFinanceSource(start=start)
     if config.source == "ccxt":
         return CcxtOhlcvSource(limit=config.rows)
+    if config.source == "auto":
+        return AutoRouteDataSource(rows=config.rows)
     raise ValueError(f"알 수 없는 가격 자료입니다: {config.source}")
 
 

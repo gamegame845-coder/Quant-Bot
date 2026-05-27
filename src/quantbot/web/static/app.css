@@ -739,6 +739,10 @@ button:disabled {
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
+.segmented.five {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+
 .segmented.preset-grid {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
@@ -1816,6 +1820,7 @@ button,
   }
 
   .segmented.four,
+  .segmented.five,
   .segmented.preset-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }

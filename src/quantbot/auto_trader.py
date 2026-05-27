@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from quantbot.config import BacktestConfig
-from quantbot.data import CcxtOhlcvSource, CsvDataSource, SyntheticDataSource, YahooFinanceSource
+from quantbot.data import AutoRouteDataSource, CcxtOhlcvSource, CsvDataSource, SyntheticDataSource, YahooFinanceSource
 from quantbot.indicators import max_drawdown, realized_volatility, returns, rsi, sma
 from quantbot.monitoring import build_health_report, serialize_health
 from quantbot.models import Bar, OrderSide, PortfolioSnapshot, Position, Trade
@@ -304,6 +304,8 @@ class PaperAutoTrader:
             return YahooFinanceSource(start=start).fetch(self.config.symbols)
         if self.config.source == "ccxt":
             return CcxtOhlcvSource(limit=self.config.rows).fetch(self.config.symbols)
+        if self.config.source == "auto":
+            return AutoRouteDataSource(rows=self.config.rows).fetch(self.config.symbols)
         raise ValueError(f"알 수 없는 데이터 소스: {self.config.source}")
 
     def _build_targets(self, candidates: list[CandidateScore]) -> dict[str, float]:

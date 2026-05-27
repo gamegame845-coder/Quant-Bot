@@ -214,3 +214,36 @@ class CcxtOhlcvSource:
                     )
                 )
         return sorted(bars, key=lambda bar: (bar.timestamp, bar.symbol))
+
+
+@dataclass
+class AutoRouteDataSource:
+    rows: int = 400
+    fallback_to_synthetic: bool = True
+
+    def fetch(self, symbols: list[str]) -> list[Bar]:
+        crypto_symbols = [symbol for symbol in symbols if "/" in symbol]
+        equity_symbols = [symbol for symbol in symbols if "/" not in symbol]
+        bars: list[Bar] = []
+
+        if equity_symbols:
+            start = (datetime.now(tz=UTC) - timedelta(days=max(self.rows * 2, 365))).date().isoformat()
+            try:
+                bars.extend(YahooFinanceSource(start=start).fetch(equity_symbols))
+            except Exception:
+                if not self.fallback_to_synthetic:
+                    raise
+
+        if crypto_symbols:
+            try:
+                bars.extend(CcxtOhlcvSource(limit=self.rows).fetch(crypto_symbols))
+            except Exception:
+                if not self.fallback_to_synthetic:
+                    raise
+
+        loaded_symbols = {bar.symbol for bar in bars}
+        missing_symbols = [symbol for symbol in symbols if symbol not in loaded_symbols]
+        if missing_symbols and self.fallback_to_synthetic:
+            bars.extend(SyntheticDataSource(rows=self.rows).fetch(missing_symbols))
+
+        return sorted(bars, key=lambda bar: (bar.timestamp, bar.symbol))

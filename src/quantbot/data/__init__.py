@@ -1,4 +1,5 @@
 from quantbot.data.sources import (
+    AutoRouteDataSource,
     CcxtOhlcvSource,
     CsvDataSource,
     DataSource,
@@ -19,6 +20,7 @@ from quantbot.data.quality import (
 
 __all__ = [
     "DataSource",
+    "AutoRouteDataSource",
     "SyntheticDataSource",
     "CsvDataSource",
     "YahooFinanceSource",
