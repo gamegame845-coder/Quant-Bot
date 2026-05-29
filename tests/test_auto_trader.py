@@ -1,3 +1,4 @@
+import json
 import unittest
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -42,10 +43,66 @@ class AutoTraderTests(unittest.TestCase):
             ),
         )
         status = trader.run_once()
-        self.assertGreaterEqual(len(status["candidates"]), 3)
+        self.assertEqual(len(status["config"]["symbols"]), 1)
+        self.assertEqual(status["config"]["topK"], 1)
+        self.assertEqual(len(status["candidates"]), 1)
         self.assertGreater(status["equity"], 0)
         self.assertEqual(status["cycleCount"], 1)
+        self.assertIn("totalProfit", status)
+        self.assertIn("symbolPerformance", status)
+        self.assertGreaterEqual(len(status["symbolPerformance"]), 1)
+        self.assertIn("nextRunAt", status)
+        self.assertIn("symbols", status["cycles"][-1])
+        self.assertEqual({item["symbol"] for item in status["cycles"][-1]["symbols"]}, {status["config"]["symbols"][0]})
         self.assertTrue(state_path.exists())
+        state_path.unlink(missing_ok=True)
+
+    def test_auto_config_uses_only_first_selected_symbol(self):
+        config = AutoTradeConfig(
+            source="synthetic",
+            symbols=["ETH/USDT", "SOL/USDT", "BTC/USDT"],
+            top_k=3,
+        )
+        self.assertEqual(config.symbols, ["ETH/USDT"])
+        self.assertEqual(config.top_k, 1)
+
+    def test_legacy_multi_symbol_state_is_cleared_on_load(self):
+        state_path = Path("reports/test_auto_legacy_state.json")
+        state_path.parent.mkdir(exist_ok=True)
+        state_path.write_text(
+            json.dumps(
+                {
+                    "config": {
+                        "source": "synthetic",
+                        "symbols": ["BTC/USDT", "ETH/USDT"],
+                        "initialCapital": 1_000,
+                        "topK": 3,
+                    },
+                    "cash": 500,
+                    "positions": {"ETH/USDT": {"quantity": 1, "avgPrice": 100}},
+                    "trades": [
+                        {
+                            "timestamp": datetime.now(tz=UTC).isoformat(),
+                            "symbol": "ETH/USDT",
+                            "side": "buy",
+                            "quantity": 1,
+                            "price": 100,
+                            "fee": 0,
+                            "reason": "legacy_multi_symbol",
+                        }
+                    ],
+                    "cycles": [{"timestamp": datetime.now(tz=UTC).isoformat(), "orders": 1}],
+                    "cycleCount": 1,
+                }
+            ),
+            encoding="utf-8",
+        )
+        trader = PaperAutoTrader(state_path)
+        status = trader.status()
+        self.assertEqual(status["config"]["symbols"], ["BTC/USDT"])
+        self.assertEqual(status["cash"], 1_000)
+        self.assertEqual(status["trades"], [])
+        self.assertEqual(status["cycles"], [])
         state_path.unlink(missing_ok=True)
 
     def test_asset_images_prefer_real_logo_sources(self):

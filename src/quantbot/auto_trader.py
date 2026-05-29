@@ -28,6 +28,11 @@ class AutoTradeConfig:
     csv_path: str | None = None
     risk: RiskConfig = field(default_factory=RiskConfig.student_default)
 
+    def __post_init__(self) -> None:
+        symbols = [str(symbol).strip() for symbol in (self.symbols or []) if str(symbol).strip()]
+        self.symbols = symbols[:1] or ["BTC/USDT"]
+        self.top_k = 1
+
     @classmethod
     def from_payload(cls, payload: dict) -> "AutoTradeConfig":
         risk_payload = payload.get("risk", {})
@@ -199,10 +204,15 @@ class PaperAutoTrader:
             return {
                 "running": self.running,
                 "emergencyStop": self.emergency_stop,
+                "initialCapital": self.config.initial_capital,
                 "cash": self.cash,
                 "equity": equity,
+                "investedValue": max(0.0, equity - self.cash),
+                "totalProfit": equity - self.config.initial_capital,
+                "totalProfitPct": (equity / self.config.initial_capital - 1.0) if self.config.initial_capital else 0.0,
                 "cycleCount": self.cycle_count,
                 "lastRunAt": self.last_run_at,
+                "nextRunAt": self._next_run_at(),
                 "lastNote": self.cycles[-1]["note"] if self.cycles else "",
                 "config": serialize_auto_config(self.config),
                 "positions": [
@@ -217,6 +227,7 @@ class PaperAutoTrader:
                     for symbol, position in sorted(self.positions.items())
                     if not position.is_flat
                 ],
+                "symbolPerformance": self._symbol_performance(equity),
                 "candidates": [
                     {
                         "symbol": item.symbol,
@@ -260,6 +271,18 @@ class PaperAutoTrader:
         self.cycle_count = int(payload.get("cycleCount", 0))
         self.last_run_at = payload.get("lastRunAt")
         self.emergency_stop = bool(payload.get("emergencyStop", False))
+        allowed_symbols = set(self.config.symbols)
+        legacy_symbols = {trade.symbol for trade in self.trades} | set(self.positions)
+        if legacy_symbols - allowed_symbols:
+            self.cash = self.config.initial_capital
+            self.positions = {}
+            self.trades = []
+            self.candidates = []
+            self.cycles = []
+            self.last_prices = {}
+            self.cycle_count = 0
+            self.last_run_at = None
+            self.emergency_stop = False
 
     def save(self) -> None:
         self.state_path.parent.mkdir(parents=True, exist_ok=True)
@@ -391,14 +414,89 @@ class PaperAutoTrader:
         return self.cash + sum(position.market_value(prices.get(symbol, position.avg_price)) for symbol, position in self.positions.items())
 
     def _record_cycle(self, note: str, orders: list[Trade]) -> None:
+        equity = self._equity(self.last_prices)
         self.cycles.append(
             {
                 "timestamp": datetime.now(tz=UTC).isoformat(),
                 "note": note,
                 "orders": len(orders),
-                "equity": self._equity(self.last_prices),
+                "equity": equity,
+                "symbols": self._symbol_performance(equity),
             }
         )
+
+    def _next_run_at(self) -> str | None:
+        if not self.running or not self.last_run_at:
+            return None
+        try:
+            last_run = datetime.fromisoformat(self.last_run_at)
+        except ValueError:
+            return None
+        return (last_run + timedelta(seconds=self.config.interval_seconds)).isoformat()
+
+    def _symbol_performance(self, equity: float) -> list[dict]:
+        ledgers: dict[str, dict] = {}
+        for trade in self.trades:
+            ledger = ledgers.setdefault(
+                trade.symbol,
+                {
+                    "quantity": 0.0,
+                    "costBasis": 0.0,
+                    "realizedProfit": 0.0,
+                    "buyCount": 0,
+                    "sellCount": 0,
+                    "lastBuyAt": None,
+                    "lastSellAt": None,
+                },
+            )
+            if trade.side == OrderSide.BUY:
+                ledger["quantity"] += trade.quantity
+                ledger["costBasis"] += trade.notional + trade.fee
+                ledger["buyCount"] += 1
+                ledger["lastBuyAt"] = trade.timestamp.isoformat()
+                continue
+
+            avg_cost = ledger["costBasis"] / ledger["quantity"] if ledger["quantity"] else trade.price
+            closed_quantity = min(trade.quantity, ledger["quantity"])
+            ledger["realizedProfit"] += (trade.price - avg_cost) * closed_quantity - trade.fee
+            ledger["quantity"] = max(0.0, ledger["quantity"] - closed_quantity)
+            ledger["costBasis"] = avg_cost * ledger["quantity"]
+            ledger["sellCount"] += 1
+            ledger["lastSellAt"] = trade.timestamp.isoformat()
+
+        symbols = set(ledgers) | {symbol for symbol, position in self.positions.items() if not position.is_flat}
+        rows = []
+        for symbol in sorted(symbols):
+            position = self.positions.get(symbol, Position(symbol=symbol))
+            price = self.last_prices.get(symbol, position.avg_price)
+            quantity = position.quantity
+            value = quantity * price
+            avg_price = position.avg_price
+            unrealized_profit = (price - avg_price) * quantity if avg_price and quantity else 0.0
+            ledger = ledgers.get(symbol, {})
+            realized_profit = float(ledger.get("realizedProfit", 0.0))
+            total_profit = realized_profit + unrealized_profit
+            capital_base = abs(value - unrealized_profit) or abs(value) or 1.0
+            rows.append(
+                {
+                    "symbol": symbol,
+                    "quantity": quantity,
+                    "avgPrice": avg_price,
+                    "price": price,
+                    "value": value,
+                    "portfolioWeight": value / equity if equity else 0.0,
+                    "realizedProfit": realized_profit,
+                    "unrealizedProfit": unrealized_profit,
+                    "totalProfit": total_profit,
+                    "totalProfitPct": total_profit / capital_base,
+                    "buyCount": int(ledger.get("buyCount", 0)),
+                    "sellCount": int(ledger.get("sellCount", 0)),
+                    "lastBuyAt": ledger.get("lastBuyAt"),
+                    "lastSellAt": ledger.get("lastSellAt"),
+                    "image": asset_image_path(symbol),
+                }
+            )
+        return sorted(rows, key=lambda item: abs(item["value"]) + abs(item["totalProfit"]), reverse=True)
 
 
 def score_candidates(grouped: dict[str, list[Bar]]) -> list[CandidateScore]:

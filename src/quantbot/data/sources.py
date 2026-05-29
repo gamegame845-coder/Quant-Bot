@@ -137,6 +137,8 @@ class YahooFinanceSource:
                 continue
             for index, row in frame.iterrows():
                 timestamp = index.to_pydatetime()
+                if timestamp.tzinfo is None:
+                    timestamp = timestamp.replace(tzinfo=UTC)
                 open_price = _row_float(row, "Open")
                 high = _row_float(row, "High")
                 low = _row_float(row, "Low")

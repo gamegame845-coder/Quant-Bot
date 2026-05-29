@@ -49,7 +49,7 @@ const kstFormatter = new Intl.DateTimeFormat("ko-KR", {
   hour12: false,
 });
 let chartResizeFrame = 0;
-let trendLoadTimer = 0;
+let statusLoadTimer = 0;
 
 const elements = {
   status: $("#statusLine"),
@@ -100,6 +100,7 @@ const elements = {
   canvas: $("#equityCanvas"),
   compareCanvas: $("#compareCanvas"),
   trendCanvas: $("#trendCanvas"),
+  tradeSymbol: $("#tradeSymbolSelect"),
   trendSymbolSelect: $("#trendSymbolSelect"),
   trendRefresh: $("#trendRefreshBtn"),
   trendTitle: $("#trendSymbolTitle"),
@@ -161,17 +162,23 @@ function wireEvents() {
   elements.autoStop.addEventListener("click", stopAutoTrading);
   elements.autoTick.addEventListener("click", tickAutoTrading);
   elements.autoReset.addEventListener("click", resetAutoTrading);
-  elements.trendRefresh.addEventListener("click", () => loadMarketTrend(true));
+  elements.trendRefresh.addEventListener("click", async () => {
+    await loadAutoStatus(true);
+    showToast("선택 종목 손익을 갱신했습니다");
+  });
+  elements.tradeSymbol.addEventListener("change", () => {
+    setTradingSymbol(elements.tradeSymbol.value);
+    loadAutoStatus(false);
+  });
   elements.trendSymbolSelect.addEventListener("change", () => {
-    app.trendSymbol = elements.trendSymbolSelect.value;
-    loadMarketTrend(true);
+    setTradingSymbol(elements.trendSymbolSelect.value);
+    loadAutoStatus(false);
   });
   elements.autoAssetCards.addEventListener("click", (event) => {
     const button = event.target.closest(".asset-card[data-symbol]");
     if (!button) return;
-    app.trendSymbol = button.dataset.symbol;
-    elements.trendSymbolSelect.value = app.trendSymbol;
-    loadMarketTrend(true);
+    setTradingSymbol(button.dataset.symbol);
+    loadAutoStatus(false);
   });
   elements.paperPlan.addEventListener("click", runPaperPlan);
   elements.strategy.addEventListener("change", renderParams);
@@ -179,9 +186,9 @@ function wireEvents() {
   elements.symbols.addEventListener("input", () => {
     updateCompareSelectionNote();
     renderTrendSymbolOptions();
-    queueMarketTrendLoad();
+    queueAutoStatusLoad();
   });
-  elements.goalCapital.addEventListener("input", queueMarketTrendLoad);
+  elements.goalCapital.addEventListener("input", queueAutoStatusLoad);
 
   $("#marketPreset").addEventListener("click", (event) => {
     const button = event.target.closest("button[data-preset]");
@@ -210,7 +217,6 @@ function wireEvents() {
     if (app.activeTab === "backtest" || app.activeTab === "compare") scheduleChartRedraw();
     if (app.activeTab === "auto") {
       loadAutoStatus(false);
-      loadMarketTrend(false);
     }
   });
 }
@@ -231,7 +237,6 @@ async function loadBootstrap() {
   renderEmptyState();
   renderTrendSymbolOptions();
   await loadAutoStatus(false);
-  await loadMarketTrend(false);
   setStatus("준비 완료");
 }
 
@@ -274,12 +279,13 @@ function requestGoalPlan() {
 }
 
 function planToAutoPayload(plan) {
+  const symbol = selectedTradingSymbol((plan.symbols || [])[0]);
   return {
     source: plan.source,
-    symbols: plan.symbols,
+    symbols: symbol ? [symbol] : (plan.symbols || []).slice(0, 1),
     initialCapital: plan.initialCapital,
     rows: plan.rows,
-    topK: plan.topK,
+    topK: 1,
     intervalSeconds: plan.intervalSeconds,
     feeBps: plan.feeBps,
     slippageBps: plan.slippageBps,
@@ -297,7 +303,7 @@ function applyPlan(plan) {
   $("#rowsInput").value = plan.rows ?? 360;
   $("#feeInput").value = plan.feeBps ?? 8;
   $("#slippageInput").value = plan.slippageBps ?? 4;
-  if (elements.autoTopK) elements.autoTopK.value = plan.topK ?? 3;
+  if (elements.autoTopK) elements.autoTopK.value = 1;
   if (elements.autoInterval) elements.autoInterval.value = plan.intervalSeconds ?? 30;
   for (const [key, selector] of Object.entries(riskMap)) {
     if (plan.risk?.[key] !== undefined) $(selector).value = plan.risk[key];
@@ -307,7 +313,8 @@ function applyPlan(plan) {
   renderParams();
   updateCompareSelectionNote();
   renderTrendSymbolOptions(plan.symbols || []);
-  queueMarketTrendLoad();
+  setTradingSymbol(selectedTradingSymbol((plan.symbols || [])[0]));
+  queueAutoStatusLoad();
   if (elements.goalSummary) {
     const guardrail = (plan.guardrails || [])[0] || "모의 자동연습으로 먼저 검증합니다.";
     elements.goalSummary.textContent = `${plan.label}: ${plan.summary} ${guardrail}`;
@@ -436,7 +443,7 @@ function applySelectedStarterProfile() {
   renderParams();
   checkCompareStrategies(profile.compareStrategies || app.bootstrap.defaultCompareStrategies || []);
   renderTrendSymbolOptions(profile.symbols || []);
-  queueMarketTrendLoad();
+  queueAutoStatusLoad();
   showToast("추천값을 적용했습니다");
   setStatus("추천값 적용 완료");
 }
@@ -456,7 +463,7 @@ function setSource(source, options = {}) {
     showToast("선택한 가격 자료 기능이 아직 설치되지 않아 연습용 자료로 바꿨습니다.", true);
   }
   updateCompareSelectionNote();
-  queueMarketTrendLoad();
+  queueAutoStatusLoad();
 }
 
 function setPreset(preset, options = {}) {
@@ -468,7 +475,7 @@ function setPreset(preset, options = {}) {
     elements.symbols.value = symbols.join(", ");
     updateCompareSelectionNote();
     renderTrendSymbolOptions(symbols);
-    queueMarketTrendLoad();
+    queueAutoStatusLoad();
   }
 }
 
@@ -728,7 +735,11 @@ async function resetAutoTrading() {
 
 function buildAutoPayload() {
   const payload = buildPayload();
-  payload.topK = Number(elements.autoTopK.value || 3);
+  const symbol = selectedTradingSymbol();
+  if (symbol) {
+    payload.symbols = [symbol];
+  }
+  payload.topK = 1;
   payload.intervalSeconds = Number(elements.autoInterval.value || 30);
   return payload;
 }
@@ -736,9 +747,19 @@ function buildAutoPayload() {
 function renderAutoStatus(data) {
   renderAutoStatusCard(data);
   renderPortfolioBrief(data);
-  renderHoldingsPanel(data.positions || []);
+  renderHoldingsPanel(data.symbolPerformance || []);
   renderRecentTradesPanel(data.trades || []);
-  renderTrendSymbolOptions((data.candidates || []).map((item) => item.symbol), data.config?.symbols || []);
+  if (data.running && data.config?.symbols?.[0]) {
+    app.trendSymbol = data.config.symbols[0];
+  }
+  renderTrendSymbolOptions(
+    (data.symbolPerformance || []).map((item) => item.symbol),
+    [
+      ...(data.config?.symbols || []),
+      ...(data.candidates || []).map((item) => item.symbol),
+    ]
+  );
+  renderSelectedSymbolProfit(data);
   renderAutoAssets(data);
   renderAutoCandidates(data.candidates || [], data);
   renderAutoTrades(data.trades || []);
@@ -747,6 +768,7 @@ function renderAutoStatus(data) {
 function renderAutoStatusCard(data) {
   const state = data.emergencyStop ? "긴급 정지" : data.running ? "자동 연습 중" : "대기 중";
   const lastRun = data.lastRunAt ? ` · 최근 확인 ${formatTime(data.lastRunAt)}` : "";
+  const nextRun = data.nextRunAt ? ` · 다음 확인 ${formatTime(data.nextRunAt)}` : "";
   const symbols = data.config?.symbols?.length ? data.config.symbols.join(", ") : "입력한 종목";
   const lastNote = data.lastNote ? `<small>${escapeHtml(data.lastNote)}</small>` : "";
   const healthText = data.health?.ok
@@ -757,28 +779,29 @@ function renderAutoStatusCard(data) {
   elements.autoStatus.innerHTML = `
     <span>자동 연습 상태</span>
     <strong>${state}</strong>
-    <small>현재 돈 ${formatMoney(data.equity)} · 남은 현금 ${formatMoney(data.cash)} · ${data.cycleCount || 0}회 확인${lastRun}</small>
+    <small>총 손익 ${formatSignedMoney(data.totalProfit)} · ${data.cycleCount || 0}회 확인${lastRun}${nextRun}</small>
     <small>살펴보는 종목 ${escapeHtml(symbols)}</small>
     <small>${healthText}</small>
     ${lastNote}
   `;
   if (data.config) {
     elements.autoInterval.value = data.config.intervalSeconds || elements.autoInterval.value;
-    elements.autoTopK.value = data.config.topK || elements.autoTopK.value;
+    elements.autoTopK.value = 1;
   }
 }
 
 function renderPortfolioBrief(data) {
-  const initialCapital = Number(data.config?.initialCapital || 0);
+  const initialCapital = Number(data.initialCapital || data.config?.initialCapital || 0);
   const equity = Number(data.equity || 0);
   const cash = Number(data.cash || 0);
-  const positions = data.positions || [];
-  const investedValue = positions.reduce((sum, position) => sum + Number(position.value || 0), 0);
-  const totalProfit = initialCapital ? equity - initialCapital : 0;
-  const totalProfitPct = initialCapital ? totalProfit / initialCapital : 0;
+  const rows = data.symbolPerformance || [];
+  const investedValue = Number(data.investedValue || rows.reduce((sum, row) => sum + Number(row.value || 0), 0));
+  const totalProfit = Number(data.totalProfit ?? (initialCapital ? equity - initialCapital : 0));
+  const totalProfitPct = Number(data.totalProfitPct ?? (initialCapital ? totalProfit / initialCapital : 0));
   const exposurePct = equity ? investedValue / equity : 0;
-  const holdingText = positions.length
-    ? `${positions.length}개 · ${formatPct(exposurePct)} 운용 중`
+  const activeCount = rows.filter((row) => Number(row.quantity || 0) > 0).length;
+  const holdingText = activeCount
+    ? `${activeCount}개 · ${formatPct(exposurePct)} 운용 중`
     : "보유 없음";
   elements.portfolioBrief.innerHTML = `
     <div class="portfolio-tile hero ${classFor(totalProfit)}">
@@ -804,57 +827,61 @@ function renderPortfolioBrief(data) {
   `;
 }
 
-function renderHoldingsPanel(positions) {
-  const rows = positions
+function renderHoldingsPanel(performanceRows) {
+  const rows = performanceRows
     .slice()
-    .sort((a, b) => Number(b.value || 0) - Number(a.value || 0));
+    .sort((a, b) => Math.abs(Number(b.totalProfit || 0)) - Math.abs(Number(a.totalProfit || 0)));
   if (!rows.length) {
     elements.holdingsPanel.innerHTML = `
       <div class="holding-empty">
-        <strong>현재 보유 종목 없음</strong>
-        <span>목표 실행 후 조건이 맞으면 이곳에 산 종목, 수량, 평가금액, 손익이 바로 표시됩니다.</span>
+        <strong>종목별 손익 없음</strong>
+        <span>목표 실행 후 매수/매도 기록이 생기면 종목별 수량, 마지막 매수/매도, 수익이 표시됩니다.</span>
       </div>
     `;
     return;
   }
   elements.holdingsPanel.innerHTML = `
     <div class="compact-section-head">
-      <strong>현재 보유</strong>
+      <strong>종목별 손익</strong>
       <span>${rows.length}개 종목</span>
     </div>
-    <div class="holding-grid">
-      ${rows
-        .map((position) => {
-          const quantity = Number(position.quantity || 0);
-          const price = Number(position.price || 0);
-          const avgPrice = Number(position.avgPrice || 0);
-          const value = Number(position.value || quantity * price || 0);
-          const profit = avgPrice ? (price - avgPrice) * quantity : 0;
-          const profitPct = avgPrice ? price / avgPrice - 1 : 0;
-          return `
-            <div class="holding-card">
-              <div class="holding-symbol">
-                ${logoImage(position.image, position.symbol, position.symbol)}
-                <div>
-                  <strong>${escapeHtml(position.symbol)}</strong>
-                  <span>수량 ${formatNumber(quantity, 6)}</span>
-                </div>
-              </div>
-              <div class="holding-values">
-                <span>평가 ${formatMoney(value)}</span>
-                <span>평균 ${formatMoney(avgPrice)} · 현재 ${formatMoney(price)}</span>
-                <strong class="${classFor(profit)}">${formatSignedMoney(profit)} · ${formatSignedPct(profitPct)}</strong>
-              </div>
-            </div>
-          `;
-        })
-        .join("")}
+    <div class="simple-table-wrap">
+      <table class="simple-table">
+        <thead>
+          <tr>
+            <th>종목</th>
+            <th>보유 수량</th>
+            <th>평가금액</th>
+            <th>마지막 매수</th>
+            <th>마지막 매도</th>
+            <th>실현</th>
+            <th>미실현</th>
+            <th>합계</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${rows
+            .map((row) => `
+              <tr>
+                <td><span class="symbol-cell">${logoImage(row.image, row.symbol)}${escapeHtml(row.symbol)}</span></td>
+                <td>${formatNumber(row.quantity, 6)}</td>
+                <td>${formatMoney(row.value)}</td>
+                <td>${row.lastBuyAt ? formatTime(row.lastBuyAt) : "-"}</td>
+                <td>${row.lastSellAt ? formatTime(row.lastSellAt) : "-"}</td>
+                <td class="${classFor(row.realizedProfit)}">${formatSignedMoney(row.realizedProfit)}</td>
+                <td class="${classFor(row.unrealizedProfit)}">${formatSignedMoney(row.unrealizedProfit)}</td>
+                <td class="${classFor(row.totalProfit)}"><strong>${formatSignedMoney(row.totalProfit)} · ${formatSignedPct(row.totalProfitPct)}</strong></td>
+              </tr>
+            `)
+            .join("")}
+        </tbody>
+      </table>
     </div>
   `;
 }
 
 function renderRecentTradesPanel(trades) {
-  const rows = trades.slice().reverse().slice(0, 5);
+  const rows = trades.slice().reverse().slice(0, 10);
   if (!rows.length) {
     elements.recentTradesPanel.innerHTML = `
       <div class="recent-trades-empty">
@@ -866,21 +893,36 @@ function renderRecentTradesPanel(trades) {
   }
   elements.recentTradesPanel.innerHTML = `
     <div class="compact-section-head">
-      <strong>최근 거래</strong>
+      <strong>거래 내역</strong>
       <span>최근 ${rows.length}건</span>
     </div>
-    <div class="recent-trade-list">
-      ${rows
-        .map(
-          (trade) => `
-            <div class="recent-trade-card ${String(trade.side).toLowerCase()}">
-              <span>${formatTime(trade.timestamp)}</span>
-              <strong>${escapeHtml(trade.symbol)} · ${friendlySide(trade.side)}</strong>
-              <small>${formatNumber(trade.quantity, 6)}개 · ${formatMoney(trade.notional)} · ${formatMoney(trade.price)}</small>
-            </div>
-          `
-        )
-        .join("")}
+    <div class="simple-table-wrap">
+      <table class="simple-table">
+        <thead>
+          <tr>
+            <th>시간</th>
+            <th>종목</th>
+            <th>구분</th>
+            <th>수량</th>
+            <th>가격</th>
+            <th>금액</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${rows
+            .map((trade) => `
+              <tr>
+                <td>${formatTime(trade.timestamp)}</td>
+                <td><span class="symbol-cell">${logoImage(trade.image, trade.symbol)}${escapeHtml(trade.symbol)}</span></td>
+                <td>${friendlySide(trade.side)}</td>
+                <td>${formatNumber(trade.quantity, 6)}</td>
+                <td>${formatMoney(trade.price)}</td>
+                <td>${formatMoney(trade.notional)}</td>
+              </tr>
+            `)
+            .join("")}
+        </tbody>
+      </table>
     </div>
   `;
 }
@@ -958,6 +1000,61 @@ function renderAutoTrades(trades) {
   elements.autoTrades.append(fragment);
 }
 
+function renderSelectedSymbolProfit(data) {
+  const symbol = selectedTradingSymbol(data.config?.symbols?.[0]);
+  const rows = data.symbolPerformance || [];
+  const row = rows.find((item) => item.symbol?.toUpperCase() === symbol.toUpperCase());
+  const normalizedSymbol = symbol.toUpperCase();
+  const symbolIsConfigured = (data.config?.symbols || []).some((item) => String(item).toUpperCase() === normalizedSymbol);
+  const points = (data.cycles || [])
+    .map((cycle) => {
+      const snapshot = (cycle.symbols || []).find((item) => item.symbol?.toUpperCase() === normalizedSymbol);
+      if (!snapshot && !symbolIsConfigured) return null;
+      return {
+        timestamp: cycle.timestamp,
+        value: Number(snapshot?.totalProfit || 0),
+      };
+    })
+    .filter(Boolean);
+
+  if (!points.length && row) {
+    points.push({ timestamp: data.lastRunAt || new Date().toISOString(), value: Number(row.totalProfit || 0) });
+  }
+
+  app.trend = { symbol, points };
+  elements.trendTitle.textContent = symbol || "종목 대기";
+  if (!symbol) {
+    elements.trendMeta.textContent = "매매할 종목을 먼저 선택하세요.";
+    elements.trendStats.innerHTML = "";
+    drawTrend([]);
+    return;
+  }
+
+  const quantity = Number(row?.quantity || 0);
+  const value = Number(row?.value || 0);
+  const realized = Number(row?.realizedProfit || 0);
+  const unrealized = Number(row?.unrealizedProfit || 0);
+  const total = Number(row?.totalProfit || points[points.length - 1]?.value || 0);
+  const totalPct = Number(row?.totalProfitPct || 0);
+  const pointText = points.length ? `${points.length}개 기록` : "기록 대기";
+  elements.trendMeta.textContent = row
+    ? `실제 모의 계좌 손익 · ${pointText}`
+    : `아직 포지션 없음 · 손익 ${formatSignedMoney(total)}`;
+  elements.trendStats.innerHTML = `
+    <div class="trend-stat"><span>보유 수량</span><strong>${formatNumber(quantity, 6)}</strong></div>
+    <div class="trend-stat"><span>평가 금액</span><strong>${formatMoney(value)}</strong></div>
+    <div class="trend-stat"><span>실현 손익</span><strong class="${classFor(realized)}">${formatSignedMoney(realized)}</strong></div>
+    <div class="trend-stat"><span>총 손익</span><strong class="${classFor(total)}">${formatSignedMoney(total)} · ${formatSignedPct(totalPct)}</strong></div>
+  `;
+  if (row && unrealized !== 0) {
+    elements.trendStats.insertAdjacentHTML(
+      "beforeend",
+      `<div class="trend-notice">미실현 손익 ${formatSignedMoney(unrealized)}가 현재 총 손익에 포함되어 있습니다.</div>`
+    );
+  }
+  drawTrend(points);
+}
+
 function renderTrendSymbolOptions(prioritySymbols = [], fallbackSymbols = []) {
   const symbols = uniqueSymbols([
     ...prioritySymbols,
@@ -966,15 +1063,39 @@ function renderTrendSymbolOptions(prioritySymbols = [], fallbackSymbols = []) {
     ...(app.bootstrap?.presets?.crypto || []).slice(0, 3),
   ]);
   const current = symbols.includes(app.trendSymbol) ? app.trendSymbol : symbols[0] || "";
-  app.trendSymbol = current;
-  elements.trendSymbolSelect.innerHTML = symbols
-    .map((symbol) => `<option value="${escapeHtml(symbol)}">${escapeHtml(symbol)}</option>`)
-    .join("");
-  elements.trendSymbolSelect.value = current;
+  renderSymbolSelect(elements.tradeSymbol, symbols, current);
+  renderSymbolSelect(elements.trendSymbolSelect, symbols, current);
+  setTradingSymbol(current);
   if (!current) {
     elements.trendTitle.textContent = "종목 대기";
     elements.trendMeta.textContent = "추적할 종목이 없습니다.";
   }
+}
+
+function renderSymbolSelect(select, symbols, current) {
+  if (!select) return;
+  select.innerHTML = symbols
+    .map((symbol) => `<option value="${escapeHtml(symbol)}">${escapeHtml(symbol)}</option>`)
+    .join("");
+  select.value = current;
+}
+
+function selectedTradingSymbol(fallback = "") {
+  return String(
+    elements.tradeSymbol?.value ||
+      elements.trendSymbolSelect?.value ||
+      app.trendSymbol ||
+      fallback ||
+      selectedSymbols()[0] ||
+      ""
+  ).trim();
+}
+
+function setTradingSymbol(symbol) {
+  const value = String(symbol || "").trim();
+  app.trendSymbol = value;
+  if (elements.tradeSymbol) elements.tradeSymbol.value = value;
+  if (elements.trendSymbolSelect) elements.trendSymbolSelect.value = value;
 }
 
 function uniqueSymbols(symbols) {
@@ -990,64 +1111,9 @@ function uniqueSymbols(symbols) {
   return result;
 }
 
-function queueMarketTrendLoad() {
-  clearTimeout(trendLoadTimer);
-  trendLoadTimer = setTimeout(() => loadMarketTrend(false), 450);
-}
-
-async function loadMarketTrend(showToastOnSuccess = false) {
-  const symbol = app.trendSymbol || elements.trendSymbolSelect.value || selectedSymbols()[0];
-  if (!symbol) return;
-  app.trendSymbol = symbol;
-  elements.trendSymbolSelect.value = symbol;
-  elements.trendMeta.textContent = "가격 추이 동기화 중";
-  try {
-    const data = await request("/api/market/trend", {
-      method: "POST",
-      body: JSON.stringify(buildTrendPayload(symbol)),
-    });
-    app.trend = data;
-    renderMarketTrend(data);
-    if (showToastOnSuccess) showToast(`${data.symbol} 가격 추이를 갱신했습니다`);
-  } catch (error) {
-    elements.trendMeta.textContent = friendlyErrorMessage(error);
-    drawTrend([]);
-    if (showToastOnSuccess) showToast(friendlyErrorMessage(error), true);
-  }
-}
-
-function buildTrendPayload(symbol) {
-  const requestedSource = app.source === "synthetic" ? "auto" : app.source;
-  return {
-    source: requestedSource,
-    symbol,
-    symbols: selectedSymbols(),
-    rows: Math.min(240, Math.max(60, Number($("#rowsInput").value || 180))),
-    capital: Number(elements.goalCapital.value || 500),
-    csvPath: elements.csvPath.value,
-  };
-}
-
-function renderMarketTrend(data) {
-  const points = data.points || [];
-  const capital = Number(data.capital || 500);
-  const source = data.sourceLabel || data.source || "가격 자료";
-  const updated = data.updatedAt ? formatTime(data.updatedAt) : "방금";
-  elements.trendTitle.textContent = data.symbol || app.trendSymbol || "종목";
-  elements.trendMeta.textContent = `${source} · ${updated}${data.notice ? " · 연습용 표시" : ""}`;
-  elements.trendStats.innerHTML = `
-    <div class="trend-stat"><span>모의 원금</span><strong>${formatMoney(capital)}</strong></div>
-    <div class="trend-stat"><span>현재 가격</span><strong>${formatMoney(data.latestPrice)}</strong></div>
-    <div class="trend-stat"><span>평가 금액</span><strong>${formatMoney(data.latestValue)}</strong></div>
-    <div class="trend-stat"><span>손익</span><strong class="${classFor(data.profit)}">${formatSignedMoney(data.profit)} · ${formatSignedPct(data.profitPct)}</strong></div>
-  `;
-  if (data.notice) {
-    elements.trendStats.insertAdjacentHTML(
-      "beforeend",
-      `<div class="trend-notice">${escapeHtml(data.notice)}</div>`
-    );
-  }
-  drawTrend(points);
+function queueAutoStatusLoad() {
+  clearTimeout(statusLoadTimer);
+  statusLoadTimer = setTimeout(() => loadAutoStatus(false), 450);
 }
 
 function drawTrend(points) {
@@ -1057,7 +1123,7 @@ function drawTrend(points) {
   const height = 260;
   drawGrid(ctx, width, height);
   if (!points.length) {
-    drawEmptyText(ctx, "가격 추이 대기 중");
+    drawEmptyText(ctx, "선택 종목 손익 기록 대기 중");
     return;
   }
   const values = points.map((point) => Number(point.value || point.price || 0));
@@ -1730,6 +1796,6 @@ setInterval(() => {
 
 setInterval(() => {
   if (document.visibilityState === "visible" && app.activeTab === "auto") {
-    loadMarketTrend(false);
+    loadAutoStatus(false);
   }
 }, 15000);

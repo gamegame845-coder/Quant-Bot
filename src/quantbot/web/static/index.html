@@ -78,6 +78,9 @@
               <option value="growth">성장형</option>
             </select>
           </label>
+          <label for="tradeSymbolSelect">매매 종목
+            <select id="tradeSymbolSelect"></select>
+          </label>
         </div>
         <label for="goalTextInput">목표
           <textarea id="goalTextInput" rows="4">500$ 달러를 넣고 이 돈을 불리고 싶다. 투자는 네가 자유롭게 분산하고, 그간의 통계와 데이터를 기반으로 최대한 로우리스크 하이리턴 방향을 추구해줘.</textarea>
@@ -335,7 +338,7 @@
             <small>실제 돈 없이 연습 기록만 남깁니다.</small>
           </div>
           <label>몇 초마다 확인<input id="autoIntervalInput" type="number" min="5" step="5" value="30"></label>
-          <label>한 번에 고를 종목 수<input id="autoTopKInput" type="number" min="1" step="1" value="3"></label>
+          <label>한 번에 고를 종목 수<input id="autoTopKInput" type="number" min="1" step="1" value="1"></label>
           <div class="auto-actions">
             <button class="secondary" id="autoStartBtn" type="button">자동 연습 시작</button>
             <button class="outline" id="autoTickBtn" type="button">지금 확인</button>
@@ -348,23 +351,23 @@
         <div class="holdings-panel" id="holdingsPanel"></div>
         <div class="recent-trades-panel" id="recentTradesPanel"></div>
 
-        <div class="table-title auto-section-title">
+        <div class="table-title auto-section-title bot-internals">
           <div>
             <strong>다음 매수 후보</strong>
             <span>봇이 보고 있는 후보입니다. 종목을 누르면 500 USD 기준 가격 추이를 확인합니다.</span>
           </div>
         </div>
-        <div class="asset-card-grid" id="autoAssetCards"></div>
+        <div class="asset-card-grid bot-internals" id="autoAssetCards"></div>
 
         <div class="trend-panel">
           <div class="trend-head">
             <div class="trend-title">
-              <span>500 USD 모의 추적</span>
+              <span>선택 종목 손익</span>
               <strong id="trendSymbolTitle">종목 대기</strong>
-              <small id="trendMeta">가격 추이를 준비 중입니다.</small>
+              <small id="trendMeta">모의 계좌 손익을 준비 중입니다.</small>
             </div>
             <div class="trend-controls">
-              <select id="trendSymbolSelect" title="추적 종목"></select>
+              <select id="trendSymbolSelect" title="매매 종목"></select>
               <button class="ghost" id="trendRefreshBtn" type="button">갱신</button>
             </div>
           </div>
@@ -372,13 +375,13 @@
           <canvas id="trendCanvas" width="900" height="260"></canvas>
         </div>
 
-        <div class="table-title auto-section-title">
+        <div class="table-title auto-section-title bot-internals">
           <div>
             <strong>후보 상세</strong>
             <span>현재 조건에서 계산한 관심 점수와 목표 비중입니다.</span>
           </div>
         </div>
-        <div class="table-wrap compare-table-wrap">
+        <div class="table-wrap compare-table-wrap bot-internals">
           <table>
             <thead>
               <tr>
@@ -396,13 +399,13 @@
           </table>
         </div>
 
-        <div class="table-title">
+        <div class="table-title bot-internals">
           <div>
             <strong>전체 거래 내역</strong>
             <span>자동으로 판단한 모의 주문 내역입니다.</span>
           </div>
         </div>
-        <div class="table-wrap">
+        <div class="table-wrap bot-internals">
           <table>
             <thead>
               <tr>

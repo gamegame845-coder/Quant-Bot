@@ -589,7 +589,7 @@ textarea {
 
 .goal-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
 }
 
@@ -1499,6 +1499,28 @@ td.negative {
   display: block;
   color: var(--ink-strong);
   font-size: 13.5px;
+}
+
+.simple-table-wrap {
+  width: 100%;
+  overflow: auto;
+  border: 1px solid rgba(255, 255, 255, 0.82);
+  border-radius: var(--radius);
+  background: rgba(255, 255, 255, 0.94);
+  box-shadow: var(--soft-shadow);
+}
+
+.simple-table {
+  min-width: 760px;
+}
+
+.simple-table th,
+.simple-table td {
+  padding: 10px 11px;
+}
+
+.simple-table strong {
+  font-size: 12.5px;
 }
 
 .recent-trade-list {
