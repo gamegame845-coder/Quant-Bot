@@ -378,6 +378,7 @@ class PaperAutoTrader:
                 fee = notional * self.config.fee_bps / 10_000.0
                 if quantity <= 0:
                     continue
+            reason = self._trade_reason(side, position, quantity, target_weight, execution_price)
             if side == OrderSide.BUY:
                 old_value = position.quantity * position.avg_price
                 position.quantity += quantity
@@ -400,11 +401,25 @@ class PaperAutoTrader:
                 price=execution_price,
                 fee=fee,
                 slippage=abs(execution_price - price),
-                reason="paper_auto_rebalance",
+                reason=reason,
             )
             self.trades.append(trade)
             orders.append(trade)
         return orders
+
+    def _trade_reason(self, side: OrderSide, position: Position, quantity: float, target_weight: float, price: float) -> str:
+        if side == OrderSide.BUY:
+            return "entry_long" if position.is_flat else "add_long"
+
+        pnl_pct = (price / position.avg_price - 1.0) if position.avg_price else 0.0
+        exits_most = quantity >= max(0.0, position.quantity) * 0.95 or target_weight <= 0
+        if pnl_pct <= -self.config.risk.stop_loss_pct:
+            return "stop_loss_exit" if exits_most else "risk_reduce"
+        if pnl_pct >= self.config.risk.take_profit_pct:
+            return "take_profit_exit" if exits_most else "take_profit_partial"
+        if exits_most:
+            return "exit_long"
+        return "trim_long"
 
     def _execution_price(self, price: float, side: OrderSide) -> float:
         slip = self.config.slippage_bps / 10_000.0
@@ -464,7 +479,7 @@ class PaperAutoTrader:
             ledger["sellCount"] += 1
             ledger["lastSellAt"] = trade.timestamp.isoformat()
 
-        symbols = set(ledgers) | {symbol for symbol, position in self.positions.items() if not position.is_flat}
+        symbols = set(self.config.symbols) | set(ledgers) | {symbol for symbol, position in self.positions.items() if not position.is_flat}
         rows = []
         for symbol in sorted(symbols):
             position = self.positions.get(symbol, Position(symbol=symbol))
@@ -593,6 +608,7 @@ def serialize_trade(trade: Trade) -> dict:
         "fee": trade.fee,
         "notional": trade.notional,
         "reason": trade.reason,
+        "tradeType": trade.reason,
         "image": asset_image_path(trade.symbol),
     }
 

@@ -7,6 +7,7 @@ const app = {
   compareRows: [],
   trend: null,
   trendSymbol: "",
+  autoStatus: null,
   beginnerMode: true,
 };
 
@@ -100,6 +101,7 @@ const elements = {
   canvas: $("#equityCanvas"),
   compareCanvas: $("#compareCanvas"),
   trendCanvas: $("#trendCanvas"),
+  tradeUniverse: $("#tradeUniverseSelect"),
   tradeSymbol: $("#tradeSymbolSelect"),
   trendSymbolSelect: $("#trendSymbolSelect"),
   trendRefresh: $("#trendRefreshBtn"),
@@ -162,6 +164,18 @@ function wireEvents() {
   elements.autoStop.addEventListener("click", stopAutoTrading);
   elements.autoTick.addEventListener("click", tickAutoTrading);
   elements.autoReset.addEventListener("click", resetAutoTrading);
+  elements.tradeUniverse.addEventListener("change", () => {
+    setPreset(elements.tradeUniverse.value, { updateSymbols: true });
+  });
+  elements.holdingsPanel.addEventListener("click", (event) => {
+    const row = event.target.closest("[data-symbol]");
+    if (!row) return;
+    setTradingSymbol(row.dataset.symbol);
+    if (app.autoStatus) {
+      renderHoldingsPanel(app.autoStatus.symbolPerformance || []);
+      renderSelectedSymbolProfit(app.autoStatus);
+    }
+  });
   elements.trendRefresh.addEventListener("click", async () => {
     await loadAutoStatus(true);
     showToast("선택 종목 손익을 갱신했습니다");
@@ -470,9 +484,13 @@ function setPreset(preset, options = {}) {
   app.preset = preset;
   const button = $(`#marketPreset button[data-preset="${preset}"]`);
   if (button) setActive("#marketPreset button", button);
+  if (elements.tradeUniverse && elements.tradeUniverse.querySelector(`option[value="${preset}"]`)) {
+    elements.tradeUniverse.value = preset;
+  }
   if (options.updateSymbols) {
     const symbols = app.bootstrap?.presets?.[preset] || [];
     elements.symbols.value = symbols.join(", ");
+    app.trendSymbol = symbols[0] || "";
     updateCompareSelectionNote();
     renderTrendSymbolOptions(symbols);
     queueAutoStatusLoad();
@@ -494,7 +512,7 @@ function syncPresetButtonToSymbols(symbols = selectedSymbols()) {
 }
 
 function syncPresetForSource(source, options = {}) {
-  const preset = source === "auto" ? "all_assets" : source === "yahoo" ? "all_us" : source === "ccxt" ? "all_crypto" : "";
+  const preset = source === "auto" ? "all_assets" : source === "yahoo" ? "all_yahoo" : source === "ccxt" ? "all_crypto" : "";
   if (!preset) return;
   const symbols = selectedSymbols();
   const hasCrypto = symbols.some((symbol) => symbol.includes("/"));
@@ -615,7 +633,7 @@ function renderEmptyState() {
   elements.compareSummary.innerHTML = "";
   drawEquity([]);
   drawCompare([]);
-  drawTrend([]);
+  drawPositionChart(null);
 }
 
 async function runBacktest() {
@@ -745,11 +763,8 @@ function buildAutoPayload() {
 }
 
 function renderAutoStatus(data) {
-  renderAutoStatusCard(data);
-  renderPortfolioBrief(data);
-  renderHoldingsPanel(data.symbolPerformance || []);
-  renderRecentTradesPanel(data.trades || []);
-  if (data.running && data.config?.symbols?.[0]) {
+  app.autoStatus = data;
+  if (data.config?.symbols?.[0] && (data.running || !app.trendSymbol)) {
     app.trendSymbol = data.config.symbols[0];
   }
   renderTrendSymbolOptions(
@@ -759,6 +774,10 @@ function renderAutoStatus(data) {
       ...(data.candidates || []).map((item) => item.symbol),
     ]
   );
+  renderAutoStatusCard(data);
+  renderPortfolioBrief(data);
+  renderHoldingsPanel(data.symbolPerformance || []);
+  renderRecentTradesPanel(data.trades || []);
   renderSelectedSymbolProfit(data);
   renderAutoAssets(data);
   renderAutoCandidates(data.candidates || [], data);
@@ -831,6 +850,7 @@ function renderHoldingsPanel(performanceRows) {
   const rows = performanceRows
     .slice()
     .sort((a, b) => Math.abs(Number(b.totalProfit || 0)) - Math.abs(Number(a.totalProfit || 0)));
+  const selected = selectedTradingSymbol(rows[0]?.symbol);
   if (!rows.length) {
     elements.holdingsPanel.innerHTML = `
       <div class="holding-empty">
@@ -862,7 +882,7 @@ function renderHoldingsPanel(performanceRows) {
         <tbody>
           ${rows
             .map((row) => `
-              <tr>
+              <tr class="selectable-row ${row.symbol === selected ? "selected" : ""}" data-symbol="${escapeHtml(row.symbol)}" title="이 종목 차트 보기">
                 <td><span class="symbol-cell">${logoImage(row.image, row.symbol)}${escapeHtml(row.symbol)}</span></td>
                 <td>${formatNumber(row.quantity, 6)}</td>
                 <td>${formatMoney(row.value)}</td>
@@ -903,6 +923,7 @@ function renderRecentTradesPanel(trades) {
             <th>시간</th>
             <th>종목</th>
             <th>구분</th>
+            <th>매매 종류</th>
             <th>수량</th>
             <th>가격</th>
             <th>금액</th>
@@ -915,6 +936,7 @@ function renderRecentTradesPanel(trades) {
                 <td>${formatTime(trade.timestamp)}</td>
                 <td><span class="symbol-cell">${logoImage(trade.image, trade.symbol)}${escapeHtml(trade.symbol)}</span></td>
                 <td>${friendlySide(trade.side)}</td>
+                <td><span class="trade-kind">${friendlyTradeType(trade.tradeType || trade.reason, trade.side)}</span></td>
                 <td>${formatNumber(trade.quantity, 6)}</td>
                 <td>${formatMoney(trade.price)}</td>
                 <td>${formatMoney(trade.notional)}</td>
@@ -981,7 +1003,7 @@ function renderAutoCandidates(candidates, data = {}) {
 function renderAutoTrades(trades) {
   elements.autoTrades.innerHTML = "";
   if (!trades.length) {
-    elements.autoTrades.innerHTML = `<tr><td colspan="6">모의 주문 없음</td></tr>`;
+    elements.autoTrades.innerHTML = `<tr><td colspan="7">모의 주문 없음</td></tr>`;
     return;
   }
   const fragment = document.createDocumentFragment();
@@ -991,6 +1013,7 @@ function renderAutoTrades(trades) {
       <td>${formatTime(trade.timestamp)}</td>
       <td><span class="symbol-cell">${logoImage(trade.image, trade.symbol)}${escapeHtml(trade.symbol)}</span></td>
       <td>${friendlySide(trade.side)}</td>
+      <td><span class="trade-kind">${friendlyTradeType(trade.tradeType || trade.reason, trade.side)}</span></td>
       <td>${formatNumber(trade.quantity, 6)}</td>
       <td>${formatMoney(trade.price)}</td>
       <td>${formatMoney(trade.notional)}</td>
@@ -1012,39 +1035,62 @@ function renderSelectedSymbolProfit(data) {
       if (!snapshot && !symbolIsConfigured) return null;
       return {
         timestamp: cycle.timestamp,
-        value: Number(snapshot?.totalProfit || 0),
+        price: Number(snapshot?.price || row?.price || 0),
+        avgPrice: Number(snapshot?.avgPrice || row?.avgPrice || 0),
+        quantity: Number(snapshot?.quantity || row?.quantity || 0),
+        value: Number(snapshot?.value || row?.value || 0),
+        realizedProfit: Number(snapshot?.realizedProfit || row?.realizedProfit || 0),
+        unrealizedProfit: Number(snapshot?.unrealizedProfit || row?.unrealizedProfit || 0),
+        totalProfit: Number(snapshot?.totalProfit || row?.totalProfit || 0),
+        totalProfitPct: Number(snapshot?.totalProfitPct || row?.totalProfitPct || 0),
       };
     })
     .filter(Boolean);
 
   if (!points.length && row) {
-    points.push({ timestamp: data.lastRunAt || new Date().toISOString(), value: Number(row.totalProfit || 0) });
+    points.push({
+      timestamp: data.lastRunAt || new Date().toISOString(),
+      price: Number(row.price || 0),
+      avgPrice: Number(row.avgPrice || 0),
+      quantity: Number(row.quantity || 0),
+      value: Number(row.value || 0),
+      realizedProfit: Number(row.realizedProfit || 0),
+      unrealizedProfit: Number(row.unrealizedProfit || 0),
+      totalProfit: Number(row.totalProfit || 0),
+      totalProfitPct: Number(row.totalProfitPct || 0),
+    });
   }
 
-  app.trend = { symbol, points };
   elements.trendTitle.textContent = symbol || "종목 대기";
   if (!symbol) {
     elements.trendMeta.textContent = "매매할 종목을 먼저 선택하세요.";
     elements.trendStats.innerHTML = "";
-    drawTrend([]);
+    app.trend = null;
+    drawPositionChart(null);
     return;
   }
 
   const quantity = Number(row?.quantity || 0);
   const value = Number(row?.value || 0);
+  const price = Number(row?.price || points[points.length - 1]?.price || 0);
+  const lastAvgPoint = [...points].reverse().find((point) => Number(point.avgPrice || 0) > 0);
+  const avgPrice = Number(row?.avgPrice || lastAvgPoint?.avgPrice || 0);
   const realized = Number(row?.realizedProfit || 0);
-  const unrealized = Number(row?.unrealizedProfit || 0);
-  const total = Number(row?.totalProfit || points[points.length - 1]?.value || 0);
+  const unrealized = Number(row?.unrealizedProfit || points[points.length - 1]?.unrealizedProfit || 0);
+  const total = Number(row?.totalProfit || points[points.length - 1]?.totalProfit || 0);
   const totalPct = Number(row?.totalProfitPct || 0);
   const pointText = points.length ? `${points.length}개 기록` : "기록 대기";
+  app.trend = { symbol, points, row, currentPrice: price, avgPrice, totalProfit: total, totalProfitPct: totalPct };
   elements.trendMeta.textContent = row
-    ? `실제 모의 계좌 손익 · ${pointText}`
+    ? `현재가 ${formatMoney(price)} · ${pointText}`
     : `아직 포지션 없음 · 손익 ${formatSignedMoney(total)}`;
   elements.trendStats.innerHTML = `
     <div class="trend-stat"><span>보유 수량</span><strong>${formatNumber(quantity, 6)}</strong></div>
+    <div class="trend-stat"><span>현재가</span><strong>${formatMoney(price)}</strong></div>
+    <div class="trend-stat"><span>평균 단가</span><strong>${avgPrice ? formatMoney(avgPrice) : "-"}</strong></div>
     <div class="trend-stat"><span>평가 금액</span><strong>${formatMoney(value)}</strong></div>
-    <div class="trend-stat"><span>실현 손익</span><strong class="${classFor(realized)}">${formatSignedMoney(realized)}</strong></div>
     <div class="trend-stat"><span>총 손익</span><strong class="${classFor(total)}">${formatSignedMoney(total)} · ${formatSignedPct(totalPct)}</strong></div>
+    <div class="trend-stat"><span>실현 손익</span><strong class="${classFor(realized)}">${formatSignedMoney(realized)}</strong></div>
   `;
   if (row && unrealized !== 0) {
     elements.trendStats.insertAdjacentHTML(
@@ -1052,7 +1098,7 @@ function renderSelectedSymbolProfit(data) {
       `<div class="trend-notice">미실현 손익 ${formatSignedMoney(unrealized)}가 현재 총 손익에 포함되어 있습니다.</div>`
     );
   }
-  drawTrend(points);
+  drawPositionChart(app.trend);
 }
 
 function renderTrendSymbolOptions(prioritySymbols = [], fallbackSymbols = []) {
@@ -1116,22 +1162,109 @@ function queueAutoStatusLoad() {
   statusLoadTimer = setTimeout(() => loadAutoStatus(false), 450);
 }
 
-function drawTrend(points) {
+function drawPositionChart(chart) {
   const canvas = elements.trendCanvas;
   const ctx = prepareCanvas(canvas, 260);
   const width = canvas.clientWidth;
   const height = 260;
   drawGrid(ctx, width, height);
+  const points = (chart?.points || []).filter((point) => Number(point.price || 0) > 0);
   if (!points.length) {
-    drawEmptyText(ctx, "선택 종목 손익 기록 대기 중");
+    drawEmptyText(ctx, "선택 종목 가격 차트 대기 중");
     return;
   }
-  const values = points.map((point) => Number(point.value || point.price || 0));
-  const color = values[values.length - 1] >= values[0] ? "#10a37f" : "#2563eb";
-  drawLine(ctx, values, color, width, height);
+  const prices = points.map((point) => Number(point.price || 0));
+  const avgPrice = Number(chart?.avgPrice || points.find((point) => Number(point.avgPrice || 0) > 0)?.avgPrice || 0);
+  const latest = points[points.length - 1];
+  const currentPrice = Number(chart?.currentPrice || latest.price || 0);
+  const profit = Number(chart?.totalProfit ?? latest.totalProfit ?? 0);
+  const scaleValues = [...prices, currentPrice, avgPrice].filter((value) => value > 0);
+  const min = Math.min(...scaleValues);
+  const max = Math.max(...scaleValues);
+  const padding = Math.max((max - min) * 0.18, max * 0.002, 1);
+  const low = min - padding;
+  const high = max + padding;
+  const left = 18;
+  const right = width - 72;
+  const top = 18;
+  const bottom = height - 34;
+  const yFor = (value) => bottom - ((bottom - top) * (value - low)) / (high - low || 1);
+  const xFor = (index) => left + ((right - left) * index) / Math.max(1, points.length - 1);
+  const color = profit >= 0 ? "#db5252" : "#2563eb";
+  const areaGradient = ctx.createLinearGradient(0, top, 0, bottom);
+  areaGradient.addColorStop(0, profit >= 0 ? "rgba(219, 82, 82, 0.18)" : "rgba(37, 99, 235, 0.16)");
+  areaGradient.addColorStop(1, "rgba(255, 255, 255, 0)");
+
+  ctx.beginPath();
+  points.forEach((point, index) => {
+    const x = xFor(index);
+    const y = yFor(Number(point.price || 0));
+    if (index === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  });
+  ctx.lineTo(right, bottom);
+  ctx.lineTo(left, bottom);
+  ctx.closePath();
+  ctx.fillStyle = areaGradient;
+  ctx.fill();
+
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  points.forEach((point, index) => {
+    const x = xFor(index);
+    const y = yFor(Number(point.price || 0));
+    if (index === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  });
+  ctx.stroke();
+
+  if (avgPrice > 0) {
+    const y = yFor(avgPrice);
+    ctx.save();
+    ctx.setLineDash([7, 6]);
+    ctx.strokeStyle = "#b77717";
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(left, y);
+    ctx.lineTo(right, y);
+    ctx.stroke();
+    ctx.restore();
+    drawChartLabel(ctx, "평균", formatMoney(avgPrice), right + 8, y, "#8a5b12");
+  }
+
+  const currentY = yFor(currentPrice);
+  ctx.save();
+  ctx.setLineDash([3, 5]);
+  ctx.strokeStyle = "rgba(51, 64, 80, 0.45)";
+  ctx.beginPath();
+  ctx.moveTo(left, currentY);
+  ctx.lineTo(right, currentY);
+  ctx.stroke();
+  ctx.restore();
+
+  const currentX = xFor(points.length - 1);
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.arc(currentX, currentY, 5, 0, Math.PI * 2);
+  ctx.fill();
+  drawChartLabel(ctx, "현재", formatMoney(currentPrice), right + 8, currentY, color);
+
   ctx.fillStyle = "#334050";
-  ctx.fillText(formatMoney(Math.max(...values)), 18, 24);
-  ctx.fillText(formatMoney(Math.min(...values)), 18, height - 10);
+  ctx.fillText(formatMoney(high - padding), 18, 24);
+  ctx.fillText(formatMoney(low + padding), 18, height - 10);
+  ctx.fillStyle = color;
+  ctx.font = '700 13px "Pretendard", "Inter", "Segoe UI", "Apple SD Gothic Neo", "Noto Sans KR", Arial, sans-serif';
+  ctx.fillText(`손익 ${formatSignedMoney(profit)}`, left, bottom + 24);
+}
+
+function drawChartLabel(ctx, label, value, x, y, color) {
+  const safeY = clamp(y, 24, 238);
+  ctx.fillStyle = color;
+  ctx.font = '700 11px "Pretendard", "Inter", "Segoe UI", "Apple SD Gothic Neo", "Noto Sans KR", Arial, sans-serif';
+  ctx.fillText(label, x, safeY - 3);
+  ctx.font = '11px "Pretendard", "Inter", "Segoe UI", "Apple SD Gothic Neo", "Noto Sans KR", Arial, sans-serif';
+  ctx.fillText(value, x, safeY + 11);
 }
 
 function buildPayload() {
@@ -1598,6 +1731,24 @@ function friendlySide(side) {
   return String(side || "-");
 }
 
+function friendlyTradeType(type, side = "") {
+  const labels = {
+    entry_long: "신규 진입",
+    add_long: "추가 매수",
+    trim_long: "비중 축소",
+    exit_long: "전량 청산",
+    take_profit_partial: "부분 익절",
+    take_profit_exit: "익절 청산",
+    stop_loss_exit: "손절 청산",
+    risk_reduce: "위험 축소",
+    paper_auto_rebalance: "자동 조정",
+    toss_dry_run: "토스 모의",
+  };
+  const normalized = String(type || "").toLowerCase();
+  if (labels[normalized]) return labels[normalized];
+  return String(side || "").toLowerCase() === "buy" ? "매수 판단" : "매도 판단";
+}
+
 function setActive(selector, activeButton) {
   $$(selector).forEach((button) => button.classList.remove("active"));
   activeButton.classList.add("active");
@@ -1768,7 +1919,7 @@ function scheduleChartRedraw() {
     chartResizeFrame = 0;
     if (app.activeTab === "backtest") drawEquity(app.equityCurve);
     if (app.activeTab === "compare") drawCompare(app.compareRows);
-    if (app.activeTab === "auto") drawTrend(app.trend?.points || []);
+    if (app.activeTab === "auto") drawPositionChart(app.trend);
   });
 }
 

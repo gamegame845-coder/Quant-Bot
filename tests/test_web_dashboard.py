@@ -20,13 +20,20 @@ class WebDashboardTests(unittest.TestCase):
         self.assertIn("riskDefaults", payload)
         self.assertIn("crypto", payload["presets"])
         self.assertIn("us_large_cap", payload["presets"])
+        self.assertIn("korea_top", payload["presets"])
+        self.assertIn("leveraged", payload["presets"])
         self.assertIn("all_us", payload["presets"])
+        self.assertIn("all_korea", payload["presets"])
+        self.assertIn("all_yahoo", payload["presets"])
         self.assertIn("all_crypto", payload["presets"])
         self.assertIn("all_assets", payload["presets"])
         self.assertGreaterEqual(len(payload["presets"]["us_large_cap"]), 10)
+        self.assertGreaterEqual(len(payload["presets"]["korea_top"]), 25)
+        self.assertGreaterEqual(len(payload["presets"]["leveraged"]), 25)
         self.assertGreaterEqual(len(payload["presets"]["all_us"]), 80)
+        self.assertGreaterEqual(len(payload["presets"]["all_yahoo"]), 150)
         self.assertGreaterEqual(len(payload["presets"]["all_crypto"]), 35)
-        self.assertGreaterEqual(len(payload["presets"]["all_assets"]), 100)
+        self.assertGreaterEqual(len(payload["presets"]["all_assets"]), 150)
 
     def test_dashboard_backtest_returns_serialized_result(self):
         root = Path.cwd()
@@ -131,6 +138,26 @@ class WebDashboardTests(unittest.TestCase):
         self.assertTrue(any("/" not in symbol for symbol in plan["symbols"]))
         self.assertGreaterEqual(plan["topK"], 5)
         self.assertIn("트렌드", plan["summary"])
+
+    def test_goal_plan_can_focus_korea_or_leverage_universe(self):
+        korea_plan = build_goal_plan(
+            {
+                "capital": 500,
+                "goal": "국내 상위 주식과 코스닥 대표 종목을 넓게 보고 자동매매",
+                "source": "synthetic",
+            }
+        ).to_payload()
+        leverage_plan = build_goal_plan(
+            {
+                "capital": 500,
+                "goal": "미국 레버리지 ETF를 중심으로 트렌드 자동매매",
+                "riskLevel": "growth",
+                "source": "synthetic",
+            }
+        ).to_payload()
+        self.assertTrue(any(symbol.endswith((".KS", ".KQ")) for symbol in korea_plan["symbols"]))
+        self.assertIn("TQQQ", leverage_plan["symbols"])
+        self.assertIn("SOXL", leverage_plan["symbols"])
 
     def test_market_trend_simulates_capital_against_symbol(self):
         trend = run_market_trend(

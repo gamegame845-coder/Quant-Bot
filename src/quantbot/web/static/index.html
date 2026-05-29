@@ -78,6 +78,18 @@
               <option value="growth">성장형</option>
             </select>
           </label>
+          <label for="tradeUniverseSelect">종목 범위
+            <select id="tradeUniverseSelect">
+              <option value="crypto">코인</option>
+              <option value="equity">ETF 기본</option>
+              <option value="us_large_cap">미국 대형주</option>
+              <option value="korea_top">국내 상위주</option>
+              <option value="korea_kosdaq">코스닥 대표</option>
+              <option value="leveraged">레버리지</option>
+              <option value="all_yahoo">주식/ETF 전체</option>
+              <option value="all_assets">전체 테스트</option>
+            </select>
+          </label>
           <label for="tradeSymbolSelect">매매 종목
             <select id="tradeSymbolSelect"></select>
           </label>
@@ -101,7 +113,12 @@
           <button type="button" data-preset="ai_tech">AI/기술주</button>
           <button type="button" data-preset="sectors">섹터 ETF</button>
           <button type="button" data-preset="defensive">배당/방어주</button>
+          <button type="button" data-preset="korea_top">국내 상위주</button>
+          <button type="button" data-preset="korea_kosdaq">코스닥 대표</button>
+          <button type="button" data-preset="leveraged">레버리지</button>
           <button type="button" data-preset="all_us">미국 전체 대표</button>
+          <button type="button" data-preset="all_korea">국내 전체 대표</button>
+          <button type="button" data-preset="all_yahoo">주식/ETF 전체</button>
           <button type="button" data-preset="all_crypto">코인 전체 대표</button>
           <button type="button" data-preset="all_assets">전체 테스트</button>
         </div>
@@ -122,7 +139,7 @@
       <div class="field bot-internals">
         <label for="symbolsInput">살펴볼 종목</label>
         <input id="symbolsInput" type="text" value="BTC/USDT, ETH/USDT, SOL/USDT">
-        <small class="field-help">프리셋은 빠른 시작용입니다. Yahoo 티커나 코인 거래쌍을 쉼표로 추가하면 더 넓게 시험할 수 있습니다.</small>
+        <small class="field-help">프리셋은 빠른 시작용입니다. 미국 티커, 국내 .KS/.KQ, 레버리지 ETF, 코인 거래쌍을 쉼표로 추가할 수 있습니다.</small>
       </div>
 
       <div class="field csv-field hidden advanced-only">
@@ -275,6 +292,7 @@
                 <th>한국 시간</th>
                 <th>종목</th>
                 <th>한 일</th>
+                <th>매매 종류</th>
                 <th>개수</th>
                 <th>가격</th>
                 <th>거래 비용</th>
@@ -349,7 +367,6 @@
 
         <div class="portfolio-brief" id="portfolioBrief"></div>
         <div class="holdings-panel" id="holdingsPanel"></div>
-        <div class="recent-trades-panel" id="recentTradesPanel"></div>
 
         <div class="table-title auto-section-title bot-internals">
           <div>
@@ -362,7 +379,7 @@
         <div class="trend-panel">
           <div class="trend-head">
             <div class="trend-title">
-              <span>선택 종목 손익</span>
+              <span>실시간 손익 차트</span>
               <strong id="trendSymbolTitle">종목 대기</strong>
               <small id="trendMeta">모의 계좌 손익을 준비 중입니다.</small>
             </div>
@@ -374,6 +391,8 @@
           <div class="trend-stats" id="trendStats"></div>
           <canvas id="trendCanvas" width="900" height="260"></canvas>
         </div>
+
+        <div class="recent-trades-panel" id="recentTradesPanel"></div>
 
         <div class="table-title auto-section-title bot-internals">
           <div>

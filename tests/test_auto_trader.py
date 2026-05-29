@@ -12,7 +12,7 @@ from quantbot.auto_trader import (
 )
 from quantbot.data import SyntheticDataSource
 from quantbot.execution import TossSecuritiesScaffold
-from quantbot.models import OrderSide
+from quantbot.models import OrderSide, Position
 from quantbot.risk import RiskManager
 
 
@@ -54,6 +54,8 @@ class AutoTraderTests(unittest.TestCase):
         self.assertIn("nextRunAt", status)
         self.assertIn("symbols", status["cycles"][-1])
         self.assertEqual({item["symbol"] for item in status["cycles"][-1]["symbols"]}, {status["config"]["symbols"][0]})
+        self.assertIn("price", status["cycles"][-1]["symbols"][0])
+        self.assertIn("avgPrice", status["cycles"][-1]["symbols"][0])
         self.assertTrue(state_path.exists())
         state_path.unlink(missing_ok=True)
 
@@ -103,6 +105,18 @@ class AutoTraderTests(unittest.TestCase):
         self.assertEqual(status["cash"], 1_000)
         self.assertEqual(status["trades"], [])
         self.assertEqual(status["cycles"], [])
+        state_path.unlink(missing_ok=True)
+
+    def test_trade_reason_categories_are_expanded(self):
+        state_path = Path("reports/test_trade_reason_state.json")
+        state_path.unlink(missing_ok=True)
+        trader = PaperAutoTrader(state_path, AutoTradeConfig())
+        flat = Position(symbol="BTC/USDT")
+        held = Position(symbol="BTC/USDT", quantity=2, avg_price=100)
+        self.assertEqual(trader._trade_reason(OrderSide.BUY, flat, 1, 0.25, 100), "entry_long")
+        self.assertEqual(trader._trade_reason(OrderSide.BUY, held, 1, 0.5, 105), "add_long")
+        self.assertEqual(trader._trade_reason(OrderSide.SELL, held, 1, 0.1, 130), "take_profit_partial")
+        self.assertEqual(trader._trade_reason(OrderSide.SELL, held, 2, 0.0, 90), "stop_loss_exit")
         state_path.unlink(missing_ok=True)
 
     def test_asset_images_prefer_real_logo_sources(self):

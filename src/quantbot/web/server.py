@@ -496,6 +496,82 @@ def market_presets() -> dict[str, list[str]]:
         "CL",
         "KMB",
     ]
+    korea_top = [
+        "005930.KS",  # Samsung Electronics
+        "000660.KS",  # SK hynix
+        "373220.KS",  # LG Energy Solution
+        "207940.KS",  # Samsung Biologics
+        "005380.KS",  # Hyundai Motor
+        "000270.KS",  # Kia
+        "068270.KS",  # Celltrion
+        "105560.KS",  # KB Financial
+        "035420.KS",  # NAVER
+        "329180.KS",  # HD Hyundai Heavy Industries
+        "005490.KS",  # POSCO Holdings
+        "006400.KS",  # Samsung SDI
+        "012330.KS",  # Hyundai Mobis
+        "055550.KS",  # Shinhan Financial
+        "086790.KS",  # Hana Financial
+        "051910.KS",  # LG Chem
+        "035720.KS",  # Kakao
+        "066570.KS",  # LG Electronics
+        "028260.KS",  # Samsung C&T
+        "032830.KS",  # Samsung Life
+        "015760.KS",  # KEPCO
+        "096770.KS",  # SK Innovation
+        "003550.KS",  # LG
+        "034020.KS",  # Doosan Enerbility
+        "009540.KS",  # HD Korea Shipbuilding & Offshore Engineering
+        "010130.KS",  # Korea Zinc
+        "011200.KS",  # HMM
+        "017670.KS",  # SK Telecom
+        "003670.KS",  # POSCO Future M
+        "018260.KS",  # Samsung SDS
+    ]
+    korea_kosdaq = [
+        "247540.KQ",  # EcoPro BM
+        "196170.KQ",  # Alteogen
+        "028300.KQ",  # HLB
+        "086520.KQ",  # EcoPro
+        "277810.KQ",  # Rainbow Robotics
+        "035900.KQ",  # JYP Entertainment
+        "041510.KQ",  # SM Entertainment
+        "214150.KQ",  # Classys
+        "145020.KQ",  # Hugel
+        "058470.KQ",  # Leeno
+    ]
+    leveraged = [
+        "TQQQ",
+        "SQQQ",
+        "QLD",
+        "QID",
+        "UPRO",
+        "SPXU",
+        "SPXL",
+        "SPXS",
+        "SSO",
+        "SDS",
+        "SOXL",
+        "SOXS",
+        "TECL",
+        "TECS",
+        "FNGU",
+        "FNGD",
+        "NVDL",
+        "NVD",
+        "TNA",
+        "TZA",
+        "FAS",
+        "FAZ",
+        "LABU",
+        "LABD",
+        "TMF",
+        "TMV",
+        "YINN",
+        "YANG",
+        "EDC",
+        "EDZ",
+    ]
     extra_us = [
         "DIS",
         "IBM",
@@ -542,9 +618,51 @@ def market_presets() -> dict[str, list[str]]:
         "TMUS",
         "F",
         "GM",
+        "MELI",
+        "ARM",
+        "MRVL",
+        "ADI",
+        "KLAC",
+        "LRCX",
+        "CDNS",
+        "SNPS",
+        "ANET",
+        "APP",
+        "MSTR",
+        "HOOD",
+        "COIN",
+        "RBLX",
+        "DASH",
+        "DDOG",
+        "MDB",
+        "ZS",
+        "TEAM",
+        "WDAY",
+        "INTU",
+        "ISRG",
+        "VRTX",
+        "REGN",
+        "GILD",
+        "BSX",
+        "SYK",
+        "TJX",
+        "BK",
+        "SCHW",
+        "PGR",
+        "CB",
+        "MMC",
+        "AON",
+        "ETN",
+        "PH",
+        "EMR",
+        "GEV",
+        "CEG",
+        "VST",
     ]
     all_us = dedupe_symbols(equity + sectors + us_large_cap + ai_tech + defensive + extra_us)
-    all_assets = dedupe_symbols(all_us[:80] + all_crypto[:35])
+    all_korea = dedupe_symbols(korea_top + korea_kosdaq)
+    all_yahoo = dedupe_symbols(all_us + all_korea + leveraged)
+    all_assets = dedupe_symbols(all_yahoo[:140] + leveraged[:20] + all_crypto[:40])
     return {
         "crypto": crypto_core,
         "equity": equity,
@@ -552,7 +670,12 @@ def market_presets() -> dict[str, list[str]]:
         "ai_tech": ai_tech,
         "sectors": sectors,
         "defensive": defensive,
+        "korea_top": korea_top,
+        "korea_kosdaq": korea_kosdaq,
+        "all_korea": all_korea,
+        "leveraged": leveraged,
         "all_us": all_us,
+        "all_yahoo": all_yahoo,
         "all_crypto": all_crypto,
         "all_assets": all_assets,
     }
@@ -590,12 +713,12 @@ def data_source_status() -> dict:
         "auto": {
             "available": True,
             "label": "자동 자료",
-            "note": "종목별로 주식/ETF는 Yahoo, 코인은 거래소 자료를 우선 사용하고 실패하면 연습용 자료로 보완합니다.",
+            "note": "미국 주식/ETF, 국내 .KS/.KQ, 레버리지 ETF는 Yahoo, 코인은 거래소 자료를 우선 사용하고 실패하면 연습용 자료로 보완합니다.",
         },
         "yahoo": {
             "available": importlib.util.find_spec("yfinance") is not None,
             "label": "주식 자료",
-            "note": "yfinance 설치 후 사용할 수 있습니다." if importlib.util.find_spec("yfinance") is None else "Yahoo Finance에서 주식/ETF 가격을 가져옵니다.",
+            "note": "yfinance 설치 후 사용할 수 있습니다." if importlib.util.find_spec("yfinance") is None else "Yahoo Finance에서 미국/국내 주식과 ETF 가격을 가져옵니다.",
         },
         "ccxt": {
             "available": importlib.util.find_spec("ccxt") is not None,

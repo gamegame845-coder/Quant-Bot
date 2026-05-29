@@ -55,6 +55,48 @@ BROAD_CRYPTO_MARKET = [
     "LTC/USDT",
 ]
 
+BROAD_KOREA_MARKET = [
+    "005930.KS",
+    "000660.KS",
+    "373220.KS",
+    "207940.KS",
+    "005380.KS",
+    "000270.KS",
+    "068270.KS",
+    "105560.KS",
+    "035420.KS",
+    "329180.KS",
+    "005490.KS",
+    "006400.KS",
+    "012330.KS",
+    "055550.KS",
+    "086790.KS",
+    "051910.KS",
+    "035720.KS",
+    "066570.KS",
+    "247540.KQ",
+    "196170.KQ",
+    "028300.KQ",
+]
+
+BROAD_LEVERAGED_MARKET = [
+    "TQQQ",
+    "SQQQ",
+    "QLD",
+    "UPRO",
+    "SPXL",
+    "SSO",
+    "SOXL",
+    "SOXS",
+    "TECL",
+    "FNGU",
+    "NVDL",
+    "TNA",
+    "FAS",
+    "LABU",
+    "TMF",
+]
+
 
 @dataclass(frozen=True)
 class GoalPlan:
@@ -206,16 +248,22 @@ def build_goal_plan(payload: dict) -> GoalPlan:
 def _symbols_for(market: str, risk_level: str, wide_scan: bool, goal_text: str) -> list[str]:
     if wide_scan:
         wants_crypto = any(token in goal_text for token in ["코인", "crypto", "coin", "비트", "알트"])
-        wants_equity = any(token in goal_text for token in ["주식", "etf", "미국", "nasdaq", "s&p"])
+        wants_korea = any(token in goal_text for token in ["국내", "한국", "코스피", "코스닥", "kospi", "kosdaq", "krx"])
+        wants_leveraged = any(token in goal_text for token in ["레버리지", "leveraged", "2x", "3x", "인버스", "inverse"])
+        wants_equity = any(token in goal_text for token in ["주식", "etf", "미국", "nasdaq", "s&p", "국내", "한국"])
+        if wants_leveraged:
+            return _dedupe(BROAD_LEVERAGED_MARKET + BROAD_US_MARKET[:20])
+        if wants_korea and not wants_crypto:
+            return BROAD_KOREA_MARKET
         if wants_crypto and not wants_equity:
             return BROAD_CRYPTO_MARKET
         if wants_equity and not wants_crypto:
-            return BROAD_US_MARKET
+            return _dedupe(BROAD_US_MARKET + BROAD_KOREA_MARKET)
         if risk_level == "growth":
-            return BROAD_US_MARKET + BROAD_CRYPTO_MARKET
+            return _dedupe(BROAD_US_MARKET + BROAD_KOREA_MARKET + BROAD_LEVERAGED_MARKET[:8] + BROAD_CRYPTO_MARKET)
         if risk_level == "balanced":
-            return BROAD_US_MARKET[:27] + BROAD_CRYPTO_MARKET[:10]
-        return BROAD_US_MARKET[:22] + BROAD_CRYPTO_MARKET[:6]
+            return _dedupe(BROAD_US_MARKET[:27] + BROAD_KOREA_MARKET[:12] + BROAD_CRYPTO_MARKET[:10])
+        return _dedupe(BROAD_US_MARKET[:22] + BROAD_KOREA_MARKET[:8] + BROAD_CRYPTO_MARKET[:6])
 
     if market == "auto":
         if risk_level == "growth":
@@ -231,6 +279,17 @@ def _symbols_for(market: str, risk_level: str, wide_scan: bool, goal_text: str) 
     return ["SPY", "SCHD", "TLT", "GLD", "SHY"]
 
 
+def _dedupe(symbols: list[str]) -> list[str]:
+    result = []
+    seen = set()
+    for symbol in symbols:
+        if symbol in seen:
+            continue
+        seen.add(symbol)
+        result.append(symbol)
+    return result
+
+
 def _wants_wide_scan(goal_text: str) -> bool:
     return any(
         token in goal_text
@@ -243,6 +302,12 @@ def _wants_wide_scan(goal_text: str) -> bool:
             "차트",
             "통계",
             "데이터",
+            "국내",
+            "한국",
+            "코스피",
+            "코스닥",
+            "레버리지",
+            "인버스",
             "지속",
             "계속",
             "자동매매",
