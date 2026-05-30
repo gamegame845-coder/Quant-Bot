@@ -589,13 +589,20 @@ textarea {
 
 .goal-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
   gap: 10px;
 }
 
 .goal-card label {
   display: grid;
+  min-width: 0;
   gap: 6px;
+}
+
+.goal-grid select,
+.goal-grid input {
+  width: 100%;
+  min-width: 0;
 }
 
 .goal-summary {

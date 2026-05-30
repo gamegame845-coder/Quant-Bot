@@ -1187,7 +1187,7 @@ function drawPositionChart(chart) {
   const left = 18;
   const right = width - 72;
   const top = 18;
-  const bottom = height - 34;
+  const bottom = height - 48;
   const yFor = (value) => bottom - ((bottom - top) * (value - low)) / (high - low || 1);
   const xFor = (index) => left + ((right - left) * index) / Math.max(1, points.length - 1);
   const color = profit >= 0 ? "#db5252" : "#2563eb";
@@ -1252,10 +1252,10 @@ function drawPositionChart(chart) {
 
   ctx.fillStyle = "#334050";
   ctx.fillText(formatMoney(high - padding), 18, 24);
-  ctx.fillText(formatMoney(low + padding), 18, height - 10);
+  ctx.fillText(formatMoney(low + padding), left, bottom + 18);
   ctx.fillStyle = color;
   ctx.font = '700 13px "Pretendard", "Inter", "Segoe UI", "Apple SD Gothic Neo", "Noto Sans KR", Arial, sans-serif';
-  ctx.fillText(`손익 ${formatSignedMoney(profit)}`, left, bottom + 24);
+  ctx.fillText(`손익 ${formatSignedMoney(profit)}`, left, height - 10);
 }
 
 function drawChartLabel(ctx, label, value, x, y, color) {
