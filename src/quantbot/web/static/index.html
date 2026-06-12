@@ -93,6 +93,14 @@
           <label for="tradeSymbolSelect">매매 종목
             <select id="tradeSymbolSelect"></select>
           </label>
+          <label class="checkline symbol-auto-toggle">
+            <input id="autoUniverseInput" type="checkbox" checked>
+            <span>
+              <strong>자동으로 종목 선정</strong>
+              <small>체크한 종목이 없으면 미국·한국 주식 후보군에서 점수가 높은 종목을 고릅니다.</small>
+            </span>
+          </label>
+          <div class="manual-symbol-panel" id="manualSymbolChecks" aria-label="직접 선택할 종목"></div>
         </div>
         <label for="goalTextInput">목표
           <textarea id="goalTextInput" rows="4">500$ 달러를 넣고 이 돈을 불리고 싶다. 투자는 네가 자유롭게 분산하고, 그간의 통계와 데이터를 기반으로 최대한 로우리스크 하이리턴 방향을 추구해줘.</textarea>
@@ -138,7 +146,7 @@
 
       <div class="field bot-internals">
         <label for="symbolsInput">살펴볼 종목</label>
-        <input id="symbolsInput" type="text" value="BTC/USDT, ETH/USDT, SOL/USDT">
+        <input id="symbolsInput" type="text" value="SPY, QQQ, AAPL, MSFT, NVDA, 005930.KS, 000660.KS">
         <small class="field-help">프리셋은 빠른 시작용입니다. 미국 티커, 국내 .KS/.KQ, 레버리지 ETF, 코인 거래쌍을 쉼표로 추가할 수 있습니다.</small>
       </div>
 
@@ -356,7 +364,7 @@
             <small>실제 돈 없이 연습 기록만 남깁니다.</small>
           </div>
           <label>몇 초마다 확인<input id="autoIntervalInput" type="number" min="2" step="1" value="5"></label>
-          <label>한 번에 고를 종목 수<input id="autoTopKInput" type="number" min="1" step="1" value="1"></label>
+          <label>한 번에 고를 종목 수<input id="autoTopKInput" type="number" min="1" step="1" value="3"></label>
           <div class="auto-actions">
             <button class="secondary" id="autoStartBtn" type="button">자동 연습 시작</button>
             <button class="outline" id="autoTickBtn" type="button">지금 확인</button>

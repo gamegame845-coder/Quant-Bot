@@ -27,6 +27,7 @@ class WebDashboardTests(unittest.TestCase):
         self.assertIn("all_yahoo", payload["presets"])
         self.assertIn("all_crypto", payload["presets"])
         self.assertIn("all_assets", payload["presets"])
+        self.assertIn("toss_stocks", payload["presets"])
         self.assertGreaterEqual(len(payload["presets"]["us_large_cap"]), 10)
         self.assertGreaterEqual(len(payload["presets"]["korea_top"]), 25)
         self.assertGreaterEqual(len(payload["presets"]["leveraged"]), 25)
@@ -34,6 +35,8 @@ class WebDashboardTests(unittest.TestCase):
         self.assertGreaterEqual(len(payload["presets"]["all_yahoo"]), 150)
         self.assertGreaterEqual(len(payload["presets"]["all_crypto"]), 35)
         self.assertGreaterEqual(len(payload["presets"]["all_assets"]), 150)
+        self.assertFalse(any("/" in symbol for symbol in payload["presets"]["toss_stocks"]))
+        self.assertFalse(any("/" in symbol for symbol in payload["presets"]["all_assets"]))
 
     def test_dashboard_backtest_returns_serialized_result(self):
         root = Path.cwd()
@@ -137,8 +140,8 @@ class WebDashboardTests(unittest.TestCase):
         ).to_payload()
         self.assertEqual(plan["source"], "auto")
         self.assertGreaterEqual(len(plan["symbols"]), 30)
-        self.assertTrue(any("/" in symbol for symbol in plan["symbols"]))
-        self.assertTrue(any("/" not in symbol for symbol in plan["symbols"]))
+        self.assertFalse(any("/" in symbol for symbol in plan["symbols"]))
+        self.assertTrue(any(symbol.endswith((".KS", ".KQ")) for symbol in plan["symbols"]))
         self.assertGreaterEqual(plan["topK"], 5)
         self.assertIn("트렌드", plan["summary"])
 
@@ -166,14 +169,14 @@ class WebDashboardTests(unittest.TestCase):
         trend = run_market_trend(
             {
                 "source": "synthetic",
-                "symbol": "BTC/USDT",
-                "symbols": ["BTC/USDT"],
+                "symbol": "SPY",
+                "symbols": ["SPY"],
                 "capital": 500,
                 "rows": 80,
             },
             Path.cwd(),
         )
-        self.assertEqual(trend["symbol"], "BTC/USDT")
+        self.assertEqual(trend["symbol"], "SPY")
         self.assertEqual(trend["capital"], 500)
         self.assertGreater(trend["quantity"], 0)
         self.assertGreater(trend["latestValue"], 0)

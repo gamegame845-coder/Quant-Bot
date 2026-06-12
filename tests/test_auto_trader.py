@@ -5,6 +5,7 @@ from pathlib import Path
 
 from quantbot.auto_trader import (
     AutoTradeConfig,
+    DEFAULT_STOCK_UNIVERSE,
     NewsSignal,
     PaperAutoTrader,
     asset_image_path,
@@ -50,16 +51,16 @@ class AutoTraderTests(unittest.TestCase):
             state_path,
             AutoTradeConfig(
                 source="synthetic",
-                symbols=["BTC/USDT", "ETH/USDT", "SOL/USDT"],
+                symbols=["SPY", "QQQ", "AAPL", "005930.KS"],
                 rows=140,
                 top_k=2,
                 initial_capital=1_000,
             ),
         )
         status = trader.run_once()
-        self.assertEqual(len(status["config"]["symbols"]), 1)
-        self.assertEqual(status["config"]["topK"], 1)
-        self.assertEqual(len(status["candidates"]), 1)
+        self.assertEqual(len(status["config"]["symbols"]), 4)
+        self.assertEqual(status["config"]["topK"], 2)
+        self.assertEqual(len(status["candidates"]), 4)
         self.assertGreater(status["equity"], 0)
         self.assertEqual(status["cycleCount"], 1)
         self.assertIn("totalProfit", status)
@@ -70,20 +71,20 @@ class AutoTraderTests(unittest.TestCase):
         self.assertIn("newsScore", status["candidates"][0])
         self.assertIn("nextRunAt", status)
         self.assertIn("symbols", status["cycles"][-1])
-        self.assertEqual({item["symbol"] for item in status["cycles"][-1]["symbols"]}, {status["config"]["symbols"][0]})
+        self.assertTrue({item["symbol"] for item in status["cycles"][-1]["symbols"]}.issubset(set(status["config"]["symbols"])))
         self.assertIn("price", status["cycles"][-1]["symbols"][0])
         self.assertIn("avgPrice", status["cycles"][-1]["symbols"][0])
         self.assertTrue(state_path.exists())
         state_path.unlink(missing_ok=True)
 
-    def test_auto_config_uses_only_first_selected_symbol(self):
+    def test_auto_config_keeps_stock_universe_and_filters_crypto(self):
         config = AutoTradeConfig(
             source="synthetic",
-            symbols=["ETH/USDT", "SOL/USDT", "BTC/USDT"],
+            symbols=["ETH/USDT", "SPY", "005930.KS", "QQQ", "BTC/USDT"],
             top_k=3,
         )
-        self.assertEqual(config.symbols, ["ETH/USDT"])
-        self.assertEqual(config.top_k, 1)
+        self.assertEqual(config.symbols, ["SPY", "005930.KS", "QQQ"])
+        self.assertEqual(config.top_k, 3)
 
     def test_legacy_multi_symbol_state_is_cleared_on_load(self):
         state_path = Path("reports/test_auto_legacy_state.json")
@@ -118,7 +119,7 @@ class AutoTraderTests(unittest.TestCase):
         )
         trader = PaperAutoTrader(state_path)
         status = trader.status()
-        self.assertEqual(status["config"]["symbols"], ["BTC/USDT"])
+        self.assertEqual(status["config"]["symbols"], DEFAULT_STOCK_UNIVERSE)
         self.assertEqual(status["cash"], 1_000)
         self.assertEqual(status["trades"], [])
         self.assertEqual(status["cycles"], [])
@@ -145,6 +146,11 @@ class AutoTraderTests(unittest.TestCase):
         trade = broker.place_market_order("SPY", OrderSide.BUY, 1.0)
         self.assertEqual(trade.reason, "toss_dry_run")
         self.assertFalse(broker.configured())
+
+    def test_toss_scaffold_rejects_crypto_pairs(self):
+        broker = TossSecuritiesScaffold(risk_manager=RiskManager())
+        with self.assertRaises(ValueError):
+            broker.place_market_order("BTC/USDT", OrderSide.BUY, 1.0)
 
 
 if __name__ == "__main__":

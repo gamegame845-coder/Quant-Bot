@@ -10,7 +10,7 @@ from quantbot.risk import RiskConfig
 @dataclass
 class BacktestConfig:
     source: str = "synthetic"
-    symbols: list[str] = field(default_factory=lambda: ["BTC/USDT"])
+    symbols: list[str] = field(default_factory=lambda: ["SPY", "QQQ"])
     strategy: str = "sma_crossover"
     strategy_params: dict = field(default_factory=dict)
     initial_capital: float = 1_000.0

@@ -231,7 +231,7 @@ def reset_auto_trader(payload: dict, project_root: Path) -> dict:
 
 
 def run_market_trend(payload: dict, project_root: Path) -> dict:
-    symbols = normalize_symbols(payload.get("symbols") or payload.get("symbol") or ["BTC/USDT"])
+    symbols = normalize_symbols(payload.get("symbols") or payload.get("symbol") or ["SPY"])
     symbol = str(payload.get("symbol") or symbols[0]).strip()
     if not symbol:
         raise ValueError("추적할 종목을 하나 이상 입력해주세요")
@@ -663,7 +663,8 @@ def market_presets() -> dict[str, list[str]]:
     all_us = dedupe_symbols(equity + sectors + us_large_cap + ai_tech + defensive + extra_us)
     all_korea = dedupe_symbols(korea_top + korea_kosdaq)
     all_yahoo = dedupe_symbols(all_us + all_korea + leveraged)
-    all_assets = dedupe_symbols(all_yahoo[:140] + leveraged[:20] + all_crypto[:40])
+    toss_stocks = dedupe_symbols(us_large_cap[:30] + ai_tech[:14] + defensive[:10] + korea_top[:28] + korea_kosdaq[:8])
+    all_assets = all_yahoo
     return {
         "crypto": crypto_core,
         "equity": equity,
@@ -675,6 +676,7 @@ def market_presets() -> dict[str, list[str]]:
         "korea_kosdaq": korea_kosdaq,
         "all_korea": all_korea,
         "leveraged": leveraged,
+        "toss_stocks": toss_stocks,
         "all_us": all_us,
         "all_yahoo": all_yahoo,
         "all_crypto": all_crypto,
@@ -1032,7 +1034,7 @@ def payload_to_config(payload: dict, project_root: Path) -> BacktestConfig:
     )
     return BacktestConfig(
         source=str(payload.get("source", "synthetic")),
-        symbols=normalize_symbols(payload.get("symbols", ["BTC/USDT", "ETH/USDT"])),
+        symbols=normalize_symbols(payload.get("symbols", ["SPY", "QQQ", "005930.KS"])),
         strategy=str(payload.get("strategy", "sma_crossover")),
         strategy_params=dict(payload.get("strategyParams", {})),
         initial_capital=float(payload.get("initialCapital", 1_000.0)),
@@ -1213,15 +1215,15 @@ def default_compare_strategies() -> list[str]:
 def starter_profiles() -> list[dict]:
     return [
         {
-            "id": "beginner_crypto",
-            "label": "코인 쉬운 연습",
+            "id": "toss_stock_auto",
+            "label": "토스 주식 자동선정",
             "source": "synthetic",
-            "symbols": ["BTC/USDT", "ETH/USDT", "SOL/USDT"],
-            "strategy": "momentum_rotation",
+            "symbols": market_presets()["toss_stocks"],
+            "strategy": "factor_blend",
             "initialCapital": 1000,
             "rows": 500,
-            "feeBps": 10,
-            "slippageBps": 5,
+            "feeBps": 1,
+            "slippageBps": 2,
             "compareStrategies": default_compare_strategies(),
         },
         {

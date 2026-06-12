@@ -18,7 +18,7 @@ def main() -> None:
 
     backtest = subparsers.add_parser("backtest", help="Run a backtest")
     backtest.add_argument("--source", choices=["synthetic", "csv", "yahoo", "ccxt"], default="synthetic")
-    backtest.add_argument("--symbols", nargs="+", default=["BTC/USDT"])
+    backtest.add_argument("--symbols", nargs="+", default=["SPY", "QQQ"])
     backtest.add_argument("--strategy", choices=sorted(STRATEGIES), default="sma_crossover")
     backtest.add_argument("--param", action="append", default=[], help="Strategy parameter as key=value")
     backtest.add_argument("--capital", type=float, default=1_000.0)

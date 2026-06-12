@@ -246,6 +246,34 @@ def build_goal_plan(payload: dict) -> GoalPlan:
 
 
 def _symbols_for(market: str, risk_level: str, wide_scan: bool, goal_text: str) -> list[str]:
+    stock_universe = _dedupe(BROAD_US_MARKET + BROAD_KOREA_MARKET)
+    wants_korea = any(token in goal_text for token in ["korea", "kospi", "kosdaq", "krx", "국내", "한국"])
+    wants_leveraged = any(token in goal_text for token in ["leveraged", "2x", "3x", "inverse", "레버리지", "인버스"])
+    wants_equity = any(token in goal_text for token in ["stock", "equity", "etf", "nasdaq", "s&p", "주식", "미국"])
+    if wide_scan:
+        if wants_leveraged:
+            return _dedupe(BROAD_LEVERAGED_MARKET + BROAD_US_MARKET[:20])
+        if wants_korea:
+            return BROAD_KOREA_MARKET
+        if wants_equity:
+            return stock_universe
+        if risk_level == "growth":
+            return _dedupe(stock_universe + BROAD_LEVERAGED_MARKET[:8])
+        if risk_level == "balanced":
+            return _dedupe(BROAD_US_MARKET[:27] + BROAD_KOREA_MARKET[:12])
+        return _dedupe(BROAD_US_MARKET[:22] + BROAD_KOREA_MARKET[:8])
+    if market in {"crypto", "coin"}:
+        return stock_universe[:20]
+    if market == "auto":
+        if risk_level == "growth":
+            return _dedupe(BROAD_US_MARKET[:20] + BROAD_KOREA_MARKET[:10])
+        return _dedupe(BROAD_US_MARKET[:14] + BROAD_KOREA_MARKET[:8])
+    if risk_level == "growth":
+        return ["SPY", "QQQ", "SMH", "XLK", "TLT", "GLD", "SCHD", "005930.KS", "000660.KS"]
+    if risk_level == "balanced":
+        return ["SPY", "QQQ", "TLT", "GLD", "SCHD", "VTI", "005930.KS", "005380.KS"]
+    return ["SPY", "SCHD", "TLT", "GLD", "SHY", "005930.KS", "105560.KS"]
+
     if wide_scan:
         wants_crypto = any(token in goal_text for token in ["코인", "crypto", "coin", "비트", "알트"])
         wants_korea = any(token in goal_text for token in ["국내", "한국", "코스피", "코스닥", "kospi", "kosdaq", "krx"])
@@ -325,6 +353,8 @@ def _wants_wide_scan(goal_text: str) -> bool:
 def _source_for_goal(requested_source: str, wide_scan: bool) -> str:
     if wide_scan:
         return "auto"
+    if requested_source == "ccxt":
+        return "yahoo"
     if requested_source in {"yahoo", "ccxt", "csv", "auto"}:
         return requested_source
     return "synthetic"

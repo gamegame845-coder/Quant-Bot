@@ -134,6 +134,8 @@ class TossSecuritiesScaffold:
     def place_market_order(self, symbol: str, side: OrderSide, quantity: float, reason: str = "") -> Trade:
         if quantity <= 0:
             raise ValueError("quantity must be positive")
+        if "/" in symbol or symbol.upper().endswith("USDT"):
+            raise ValueError("Toss Securities mode supports US/Korea stocks and ETFs only, not crypto spot pairs.")
         if self.dry_run:
             return Trade(
                 timestamp=datetime.now(tz=UTC),

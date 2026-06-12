@@ -21,10 +21,34 @@ from quantbot.models import Bar, OrderSide, PortfolioSnapshot, Position, Trade
 from quantbot.risk import RiskConfig, RiskManager
 
 
+DEFAULT_STOCK_UNIVERSE = [
+    "SPY",
+    "QQQ",
+    "VTI",
+    "SCHD",
+    "TLT",
+    "GLD",
+    "AAPL",
+    "MSFT",
+    "NVDA",
+    "AMZN",
+    "GOOGL",
+    "META",
+    "005930.KS",
+    "000660.KS",
+    "005380.KS",
+    "000270.KS",
+    "035420.KS",
+    "105560.KS",
+]
+MAX_AUTO_UNIVERSE = 80
+MAX_AUTO_TOP_K = 8
+
+
 @dataclass
 class AutoTradeConfig:
     source: str = "synthetic"
-    symbols: list[str] = field(default_factory=lambda: ["BTC/USDT", "ETH/USDT", "SOL/USDT"])
+    symbols: list[str] = field(default_factory=lambda: list(DEFAULT_STOCK_UNIVERSE))
     initial_capital: float = 1_000.0
     rows: int = 260
     top_k: int = 3
@@ -36,15 +60,17 @@ class AutoTradeConfig:
     risk: RiskConfig = field(default_factory=RiskConfig.student_default)
 
     def __post_init__(self) -> None:
-        symbols = [str(symbol).strip() for symbol in (self.symbols or []) if str(symbol).strip()]
-        self.symbols = symbols[:1] or ["BTC/USDT"]
-        self.top_k = 1
+        symbols = stock_symbols(self.symbols)
+        self.symbols = (symbols or list(DEFAULT_STOCK_UNIVERSE))[:MAX_AUTO_UNIVERSE]
+        if self.source == "ccxt":
+            self.source = "yahoo"
+        self.top_k = max(1, min(int(self.top_k or 1), len(self.symbols), MAX_AUTO_TOP_K))
 
     @classmethod
     def from_payload(cls, payload: dict) -> "AutoTradeConfig":
         risk_payload = payload.get("risk", {})
         risk_default = RiskConfig.student_default()
-        symbols = payload.get("symbols", ["BTC/USDT", "ETH/USDT", "SOL/USDT"])
+        symbols = payload.get("symbols", DEFAULT_STOCK_UNIVERSE)
         if isinstance(symbols, str):
             symbols = [item.strip() for item in symbols.replace("\n", ",").split(",") if item.strip()]
         return cls(
@@ -838,6 +864,24 @@ def group_bars(bars: list[Bar]) -> dict[str, list[Bar]]:
     for values in grouped.values():
         values.sort(key=lambda bar: bar.timestamp)
     return grouped
+
+
+def stock_symbols(symbols: list[str] | tuple[str, ...] | str | None) -> list[str]:
+    if isinstance(symbols, str):
+        raw_symbols = [item.strip() for item in symbols.replace("\n", ",").split(",")]
+    else:
+        raw_symbols = [str(symbol).strip() for symbol in (symbols or [])]
+    normalized = []
+    seen = set()
+    for raw_symbol in raw_symbols:
+        symbol = raw_symbol.upper()
+        if not symbol or "/" in symbol or symbol.endswith("USDT"):
+            continue
+        if symbol in seen:
+            continue
+        seen.add(symbol)
+        normalized.append(symbol)
+    return normalized
 
 
 def serialize_auto_config(config: AutoTradeConfig) -> dict:

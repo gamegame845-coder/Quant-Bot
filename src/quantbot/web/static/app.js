@@ -1,7 +1,7 @@
 const app = {
   bootstrap: null,
-  source: "synthetic",
-  preset: "crypto",
+  source: "auto",
+  preset: "toss_stocks",
   activeTab: "auto",
   equityCurve: [],
   compareRows: [],
@@ -105,6 +105,8 @@ const elements = {
   trendCanvas: $("#trendCanvas"),
   tradeUniverse: $("#tradeUniverseSelect"),
   tradeSymbol: $("#tradeSymbolSelect"),
+  autoUniverse: $("#autoUniverseInput"),
+  symbolChecks: $("#manualSymbolChecks"),
   trendSymbolSelect: $("#trendSymbolSelect"),
   trendRefresh: $("#trendRefreshBtn"),
   trendTitle: $("#trendSymbolTitle"),
@@ -168,6 +170,15 @@ function wireEvents() {
   elements.autoReset.addEventListener("click", resetAutoTrading);
   elements.tradeUniverse.addEventListener("change", () => {
     setPreset(elements.tradeUniverse.value, { updateSymbols: true });
+  });
+  elements.autoUniverse?.addEventListener("change", () => {
+    renderTrendSymbolOptions();
+    queueAutoStatusLoad();
+  });
+  elements.symbolChecks?.addEventListener("change", () => {
+    syncManualSymbolSelection();
+    renderTrendSymbolOptions();
+    queueAutoStatusLoad();
   });
   elements.holdingsPanel.addEventListener("click", (event) => {
     const row = event.target.closest("[data-symbol]");
@@ -241,10 +252,13 @@ async function loadBootstrap() {
   setStatus("대시보드 동기화 중");
   const data = await request("/api/bootstrap");
   app.bootstrap = data;
+  normalizeStockOnlyControls();
   renderStrategies();
   renderStarterProfiles();
   renderCompareChoices();
   renderSourceAvailability();
+  setSource(app.source, { silent: true, syncPreset: false });
+  setPreset("toss_stocks", { updateSymbols: true });
   renderRiskDefaults();
   renderOperations();
   renderConfigs();
@@ -295,13 +309,13 @@ function requestGoalPlan() {
 }
 
 function planToAutoPayload(plan) {
-  const symbol = selectedTradingSymbol((plan.symbols || [])[0]);
+  const symbols = effectiveTradingSymbols(plan.symbols || []);
   return {
     source: plan.source,
-    symbols: symbol ? [symbol] : (plan.symbols || []).slice(0, 1),
+    symbols,
     initialCapital: plan.initialCapital,
     rows: plan.rows,
-    topK: 1,
+    topK: clamp(Number(elements.autoTopK?.value || plan.topK || 3), 1, Math.max(1, symbols.length)),
     intervalSeconds: plan.intervalSeconds,
     feeBps: plan.feeBps,
     slippageBps: plan.slippageBps,
@@ -320,13 +334,14 @@ function applyPlan(plan) {
   $("#rowsInput").value = plan.rows ?? 360;
   $("#feeInput").value = plan.feeBps ?? 8;
   $("#slippageInput").value = plan.slippageBps ?? 4;
-  if (elements.autoTopK) elements.autoTopK.value = 1;
+  if (elements.autoTopK) elements.autoTopK.value = plan.topK ?? 3;
   if (elements.autoInterval) elements.autoInterval.value = plan.intervalSeconds ?? 5;
   for (const [key, selector] of Object.entries(riskMap)) {
     if (plan.risk?.[key] !== undefined) $(selector).value = plan.risk[key];
   }
   $("#riskAllowShort").checked = Boolean(plan.risk?.allow_short);
   checkCompareStrategies(plan.compareStrategies || app.bootstrap?.defaultCompareStrategies || []);
+  renderManualSymbolChecks(plan.symbols || []);
   renderParams();
   updateCompareSelectionNote();
   renderTrendSymbolOptions(plan.symbols || []);
@@ -335,6 +350,24 @@ function applyPlan(plan) {
   if (elements.goalSummary) {
     const guardrail = (plan.guardrails || [])[0] || "모의 자동연습으로 먼저 검증합니다.";
     elements.goalSummary.textContent = `${plan.label}: ${plan.summary} ${guardrail}`;
+  }
+}
+
+function normalizeStockOnlyControls() {
+  const ensureOption = (select, value, label) => {
+    if (!select || select.querySelector(`option[value="${value}"]`)) return;
+    const option = document.createElement("option");
+    option.value = value;
+    option.textContent = label;
+    select.prepend(option);
+  };
+  ensureOption(elements.tradeUniverse, "toss_stocks", "토스 주식 자동선정");
+  elements.tradeUniverse?.querySelector('option[value="crypto"]')?.remove();
+  $$('#marketPreset button[data-preset="crypto"], #marketPreset button[data-preset="all_crypto"], #sourceSelect button[data-source="ccxt"]').forEach((item) => {
+    item.remove();
+  });
+  if (elements.tradeUniverse) {
+    elements.tradeUniverse.value = "toss_stocks";
   }
 }
 
@@ -450,7 +483,7 @@ function applySelectedStarterProfile() {
   if (!profile) return;
   setSource(profile.source || "synthetic");
   const isEquity = (profile.symbols || []).some((symbol) => !symbol.includes("/"));
-  setPreset(isEquity ? "equity" : "crypto");
+  setPreset(profile.id === "toss_stock_auto" ? "toss_stocks" : isEquity ? "equity" : "toss_stocks");
   elements.symbols.value = (profile.symbols || []).join(", ");
   elements.strategy.value = profile.strategy || "momentum_rotation";
   $("#capitalInput").value = profile.initialCapital ?? 1000;
@@ -459,6 +492,7 @@ function applySelectedStarterProfile() {
   $("#slippageInput").value = profile.slippageBps ?? 5;
   renderParams();
   checkCompareStrategies(profile.compareStrategies || app.bootstrap.defaultCompareStrategies || []);
+  renderManualSymbolChecks(profile.symbols || []);
   renderTrendSymbolOptions(profile.symbols || []);
   queueAutoStatusLoad();
   showToast("추천값을 적용했습니다");
@@ -494,6 +528,7 @@ function setPreset(preset, options = {}) {
     const symbols = app.bootstrap?.presets?.[preset] || [];
     elements.symbols.value = symbols.join(", ");
     app.trendSymbol = symbols[0] || "";
+    renderManualSymbolChecks(symbols);
     updateCompareSelectionNote();
     renderTrendSymbolOptions(symbols);
     queueAutoStatusLoad();
@@ -515,7 +550,7 @@ function syncPresetButtonToSymbols(symbols = selectedSymbols()) {
 }
 
 function syncPresetForSource(source, options = {}) {
-  const preset = source === "auto" ? "all_assets" : source === "yahoo" ? "all_yahoo" : source === "ccxt" ? "all_crypto" : "";
+  const preset = source === "auto" ? "toss_stocks" : source === "yahoo" ? "all_yahoo" : source === "ccxt" ? "toss_stocks" : "";
   if (!preset) return;
   const symbols = selectedSymbols();
   const hasCrypto = symbols.some((symbol) => symbol.includes("/"));
@@ -768,11 +803,9 @@ async function resetAutoTrading() {
 
 function buildAutoPayload() {
   const payload = buildPayload();
-  const symbol = selectedTradingSymbol();
-  if (symbol) {
-    payload.symbols = [symbol];
-  }
-  payload.topK = 1;
+  const symbols = effectiveTradingSymbols(payload.symbols);
+  payload.symbols = symbols;
+  payload.topK = clamp(Number(elements.autoTopK.value || 3), 1, Math.max(1, symbols.length));
   payload.intervalSeconds = Number(elements.autoInterval.value || 5);
   payload.useNews = payload.source !== "synthetic" && payload.source !== "csv";
   return payload;
@@ -822,7 +855,8 @@ function renderAutoStatusCard(data) {
   `;
   if (data.config) {
     elements.autoInterval.value = data.config.intervalSeconds || elements.autoInterval.value;
-    elements.autoTopK.value = 1;
+    const configTopK = Number(data.config.topK || 0);
+    elements.autoTopK.value = configTopK > 1 ? configTopK : elements.autoTopK.value || 3;
   }
 }
 
@@ -1115,7 +1149,7 @@ function renderTrendSymbolOptions(prioritySymbols = [], fallbackSymbols = []) {
     ...prioritySymbols,
     ...fallbackSymbols,
     ...selectedSymbols(),
-    ...(app.bootstrap?.presets?.crypto || []).slice(0, 3),
+    ...(app.bootstrap?.presets?.toss_stocks || app.bootstrap?.presets?.all_yahoo || []).slice(0, 6),
   ]);
   const current = symbols.includes(app.trendSymbol) ? app.trendSymbol : symbols[0] || "";
   renderSymbolSelect(elements.tradeSymbol, symbols, current);
@@ -1133,6 +1167,48 @@ function renderSymbolSelect(select, symbols, current) {
     .map((symbol) => `<option value="${escapeHtml(symbol)}">${escapeHtml(symbol)}</option>`)
     .join("");
   select.value = current;
+}
+
+function renderManualSymbolChecks(symbols = []) {
+  if (!elements.symbolChecks) return;
+  const stockList = stockOnlySymbols(symbols.length ? symbols : app.bootstrap?.presets?.[app.preset] || []);
+  const shown = stockList.slice(0, 48);
+  if (!shown.length) {
+    elements.symbolChecks.innerHTML = `<span class="symbol-check-empty">선택 가능한 주식 후보가 없습니다.</span>`;
+    return;
+  }
+  elements.symbolChecks.innerHTML = shown
+    .map(
+      (symbol) => `
+        <label class="symbol-check">
+          <input type="checkbox" value="${escapeHtml(symbol)}">
+          <span>${escapeHtml(symbol)}</span>
+        </label>
+      `
+    )
+    .join("");
+}
+
+function checkedManualSymbols() {
+  return stockOnlySymbols($$("#manualSymbolChecks input:checked").map((input) => input.value));
+}
+
+function effectiveTradingSymbols(fallbackSymbols = []) {
+  const manual = checkedManualSymbols();
+  const fallback = Array.isArray(fallbackSymbols) ? fallbackSymbols : String(fallbackSymbols || "").split(",");
+  const base = manual.length ? manual : stockOnlySymbols(fallback.length ? fallback : selectedSymbols());
+  return base.length ? base : stockOnlySymbols(app.bootstrap?.presets?.toss_stocks || []);
+}
+
+function syncManualSymbolSelection() {
+  const checked = checkedManualSymbols();
+  if (checked.length) {
+    elements.symbols.value = checked.join(", ");
+  } else if (elements.autoUniverse?.checked) {
+    const symbols = stockOnlySymbols(app.bootstrap?.presets?.[app.preset] || selectedSymbols());
+    elements.symbols.value = symbols.join(", ");
+  }
+  updateCompareSelectionNote();
 }
 
 function selectedTradingSymbol(fallback = "") {
@@ -1164,6 +1240,15 @@ function uniqueSymbols(symbols) {
     result.push(value);
   }
   return result;
+}
+
+function stockOnlySymbols(symbols) {
+  const list = Array.isArray(symbols) ? symbols : String(symbols || "").split(",");
+  return uniqueSymbols(
+    list
+      .map((symbol) => String(symbol).trim().toUpperCase())
+      .filter((symbol) => symbol && !symbol.includes("/") && !symbol.endsWith("USDT"))
+  );
 }
 
 function queueAutoStatusLoad() {
