@@ -843,6 +843,22 @@ def list_reports(project_root: Path) -> list[dict]:
             payload = json.loads(path.read_text(encoding="utf-8"))
         except json.JSONDecodeError:
             continue
+        if payload.get("kind") == "auto_readiness":
+            summary = payload.get("summary", {})
+            reports.append(
+                {
+                    "name": path.name,
+                    "path": str(path.relative_to(project_root)).replace("\\", "/"),
+                    "strategy": "auto_readiness",
+                    "final_equity": payload.get("score", 0),
+                    "total_return": summary.get("paperProfitPct", 0),
+                    "max_drawdown": summary.get("paperMaxDrawdown", 0),
+                    "validation_score": payload.get("score"),
+                    "ready_for_live": payload.get("readyForLive"),
+                    "validation_verdict": payload.get("verdict", ""),
+                }
+            )
+            continue
         validation = payload.get("validation", {})
         reports.append(
             {
@@ -1292,6 +1308,7 @@ def default_strategy_params(name: str) -> dict:
 
 def friendly_strategy_name(name: str) -> str:
     names = {
+        "auto_readiness": "실거래 준비도",
         "buy_and_hold": "사서 기다리기",
         "sma_crossover": "흐름 좋아지면 사기",
         "ema_crossover": "빠른 흐름 따라가기",

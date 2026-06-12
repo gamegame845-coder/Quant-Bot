@@ -633,11 +633,12 @@ function renderReports(reports) {
   }
   const fragment = document.createDocumentFragment();
   for (const report of reports) {
+    const isReadiness = report.strategy === "auto_readiness";
     const row = document.createElement("tr");
     row.innerHTML = `
       <td>${escapeHtml(report.path)}</td>
       <td>${escapeHtml(displayStrategyName(report.strategy || ""))}</td>
-      <td>${formatMoney(report.final_equity)}</td>
+      <td>${isReadiness ? `${formatInteger(report.validation_score)}/100` : formatMoney(report.final_equity)}</td>
       <td class="${classFor(report.total_return)}">${formatSignedPct(report.total_return)}</td>
       <td class="negative">${formatLossPct(report.max_drawdown)}</td>
       <td>${reportValidationBadge(report)}</td>
@@ -842,14 +843,22 @@ function renderAutoStatusCard(data) {
   const healthText = data.health?.ok
     ? "시스템 점검 정상"
     : `점검 필요: ${escapeHtml((data.health?.checks || []).find((check) => !check.ok)?.message || "확인 필요")}`;
+  const readiness = data.readiness || {};
+  const readinessReady = Boolean(readiness.readyForLive);
+  const readinessBlocker = (readiness.checks || []).find((check) => check.severity === "blocker" && !check.passed);
+  const readinessText = readinessReady
+    ? `실거래 게이트 통과 · ${formatInteger(readiness.score)}/100`
+    : `실거래 보류 · ${formatInteger(readiness.score || 0)}/100 · ${escapeHtml(readinessBlocker?.label || "조건 확인 중")}`;
   elements.autoStatus.classList.toggle("danger-state", Boolean(data.emergencyStop));
   elements.autoStatus.classList.toggle("stopped", !data.running && !data.emergencyStop);
+  elements.autoStatus.classList.toggle("readiness-ready", readinessReady);
   elements.autoStatus.innerHTML = `
     <span>자동 연습 상태</span>
     <strong>${state}</strong>
     <small class="live-line"><i></i>실시간 갱신 중 · ${data.config?.intervalSeconds || 5}초 주기</small>
     <small>총 손익 ${formatSignedMoney(data.totalProfit)} · ${data.cycleCount || 0}회 확인${lastRun}${nextRun}</small>
     <small>살펴보는 종목 ${escapeHtml(symbols)}</small>
+    <small class="readiness-line ${readinessReady ? "ready" : "hold"}">${readinessText}</small>
     <small>${healthText}</small>
     ${lastNote}
   `;
@@ -879,6 +888,11 @@ function renderPortfolioBrief(data) {
   const regimeLabel = regime.label || "unknown";
   const exposure = Number(regime.exposureScale ?? regime.exposure_scale ?? 0);
   const regimeTone = regime.riskOn || regime.risk_on ? "positive" : "negative";
+  const readiness = data.readiness || {};
+  const readinessReady = Boolean(readiness.readyForLive);
+  const readinessTone = readinessReady ? "positive" : "negative";
+  const readinessLabel = readinessReady ? "검토 가능" : "보류";
+  const readinessVerdict = compactText(readiness.verdict || "실거래 준비도 점검 중", 64);
   const symbolProfit = best
     ? `${best.symbol} ${formatSignedMoney(best.totalProfit)}`
     : "종목 수익 대기";
@@ -912,6 +926,11 @@ function renderPortfolioBrief(data) {
       <span>장세 게이트</span>
       <strong>${escapeHtml(regimeLabel)}</strong>
       <small>노출 ${formatPct(exposure)} · ${escapeHtml(regime.reason || "시장 상태 확인 중")}</small>
+    </div>
+    <div class="portfolio-tile ${readinessTone}">
+      <span>실거래 준비도</span>
+      <strong>${readinessLabel} ${formatInteger(readiness.score || 0)}</strong>
+      <small>${escapeHtml(readinessVerdict)}</small>
     </div>
   `;
 }
@@ -1853,6 +1872,7 @@ function selectedStrategy() {
 }
 
 function displayStrategyName(name) {
+  if (name === "auto_readiness") return "실거래 준비도";
   const strategy = app.bootstrap?.strategies?.find((item) => item.name === name);
   return strategy?.label || name;
 }

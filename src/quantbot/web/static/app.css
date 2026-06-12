@@ -1473,6 +1473,19 @@ td.negative {
   animation: livePulse 1.3s ease-in-out infinite;
 }
 
+.readiness-line {
+  margin-top: 2px;
+  font-weight: 760;
+}
+
+.readiness-line.ready {
+  color: var(--red);
+}
+
+.readiness-line.hold {
+  color: #9a5b10;
+}
+
 .auto-status-card.stopped {
   border-color: rgba(183, 119, 23, 0.24);
   background:
@@ -1489,7 +1502,7 @@ td.negative {
 
 .portfolio-brief {
   display: grid;
-  grid-template-columns: repeat(4, minmax(120px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
   gap: 10px;
   margin-bottom: 12px;
 }

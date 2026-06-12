@@ -78,6 +78,14 @@ class AutoTraderTests(unittest.TestCase):
         self.assertEqual(status["config"]["topK"], 2)
         self.assertGreaterEqual(len(status["candidates"]), 1)
         self.assertIn("marketRegime", status)
+        self.assertIn("readiness", status)
+        self.assertFalse(status["readiness"]["readyForLive"])
+        readiness_checks = {check["key"]: check for check in status["readiness"]["checks"]}
+        self.assertIn("broker_contract", readiness_checks)
+        self.assertFalse(readiness_checks["real_market_data"]["passed"])
+        self.assertFalse(readiness_checks["broker_contract"]["passed"])
+        self.assertFalse(readiness_checks["order_mapping_reviewed"]["passed"])
+        self.assertTrue(Path(status["readinessReportPath"]).exists())
         self.assertGreater(status["equity"], 0)
         self.assertEqual(status["cycleCount"], 1)
         self.assertIn("totalProfit", status)
@@ -93,6 +101,7 @@ class AutoTraderTests(unittest.TestCase):
         self.assertIn("price", status["cycles"][-1]["symbols"][0])
         self.assertIn("avgPrice", status["cycles"][-1]["symbols"][0])
         self.assertTrue(state_path.exists())
+        Path(status["readinessReportPath"]).unlink(missing_ok=True)
         state_path.unlink(missing_ok=True)
 
     def test_auto_config_keeps_stock_universe_and_filters_crypto(self):

@@ -16,6 +16,7 @@ from xml.etree import ElementTree as ET
 from quantbot.config import BacktestConfig
 from quantbot.data import AutoRouteDataSource, CcxtOhlcvSource, CsvDataSource, SyntheticDataSource, YahooFinanceSource
 from quantbot.indicators import bollinger, macd, max_drawdown, realized_volatility, returns, rsi, sma
+from quantbot.live_readiness import build_live_readiness_report
 from quantbot.monitoring import build_health_report, serialize_health
 from quantbot.models import Bar, OrderSide, PortfolioSnapshot, Position, Trade
 from quantbot.risk import RiskConfig, RiskManager
@@ -359,6 +360,7 @@ class PaperAutoTrader:
         with self.lock:
             if self.emergency_stop:
                 self._record_cycle("긴급 정지 상태라 이번 확인을 건너뜁니다.", [])
+                self._write_readiness_report()
                 self.save()
                 return self.status()
             bars = self._fetch_bars()
@@ -367,6 +369,7 @@ class PaperAutoTrader:
                 self._record_cycle("가격 자료를 가져오지 못했습니다. 종목과 자료 종류를 확인해주세요.", [])
                 self.cycle_count += 1
                 self.last_run_at = datetime.now(tz=UTC).isoformat()
+                self._write_readiness_report()
                 self.save()
                 return self.status()
             grouped = group_bars(bars)
@@ -382,12 +385,14 @@ class PaperAutoTrader:
             self._record_cycle(note, orders)
             self.cycle_count += 1
             self.last_run_at = datetime.now(tz=UTC).isoformat()
+            self._write_readiness_report()
             self.save()
             return self.status()
 
     def status(self) -> dict:
         with self.lock:
             equity = self._equity(self.last_prices)
+            readiness = self._readiness_report(equity)
             health = build_health_report(
                 data_rows=len(self.last_prices),
                 candidate_count=len(self.candidates),
@@ -410,6 +415,8 @@ class PaperAutoTrader:
                 "lastNote": self.cycles[-1]["note"] if self.cycles else "",
                 "signalSummary": self._signal_summary(),
                 "marketRegime": asdict(self.market_regime),
+                "readiness": readiness,
+                "readinessReportPath": self._readiness_report_path().as_posix(),
                 "config": serialize_auto_config(self.config),
                 "positions": [
                     {
@@ -511,6 +518,35 @@ class PaperAutoTrader:
             "emergencyStop": self.emergency_stop,
         }
         self.state_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    def _readiness_report(self, equity: float | None = None, latest_report_path: str | None = None) -> dict:
+        report_path = self._readiness_report_path()
+        report_path_value = (
+            latest_report_path
+            if latest_report_path is not None
+            else (report_path.as_posix() if report_path.exists() else None)
+        )
+        return build_live_readiness_report(
+            config=self.config,
+            market_regime=self.market_regime,
+            candidates=self.candidates,
+            cycles=self.cycles,
+            trades=self.trades,
+            equity=self._equity(self.last_prices) if equity is None else equity,
+            emergency_stop=self.emergency_stop,
+            risk_reason=self.risk_manager.state.reason,
+            last_prices=self.last_prices,
+            latest_report_path=report_path_value,
+        )
+
+    def _write_readiness_report(self) -> None:
+        path = self._readiness_report_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        payload = self._readiness_report(latest_report_path=path.as_posix())
+        path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    def _readiness_report_path(self) -> Path:
+        return self.state_path.parent / "auto_readiness_latest.json"
 
     def _loop(self) -> None:
         while not self.stop_event.wait(self.config.interval_seconds):

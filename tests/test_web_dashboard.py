@@ -5,6 +5,7 @@ from unittest.mock import patch
 from quantbot.web.server import (
     build_bootstrap_payload,
     build_goal_plan,
+    list_reports,
     run_market_trend,
     run_dashboard_backtest,
     run_dashboard_compare,
@@ -68,6 +69,30 @@ class WebDashboardTests(unittest.TestCase):
         response = run_dashboard_paper_plan(payload, Path.cwd())
         self.assertIn("orders", response)
         self.assertFalse(response["saved"])
+
+    def test_auto_readiness_report_appears_in_report_list(self):
+        root = Path.cwd()
+        report_path = root / "reports" / "unit_auto_readiness.json"
+        report_path.parent.mkdir(exist_ok=True)
+        report_path.write_text(
+            """{
+              "kind": "auto_readiness",
+              "readyForLive": false,
+              "score": 42,
+              "verdict": "실거래 보류",
+              "summary": {"paperProfitPct": 0.01, "paperMaxDrawdown": 0.02}
+            }""",
+            encoding="utf-8",
+        )
+        try:
+            reports = list_reports(root)
+            row = next(item for item in reports if item["name"] == report_path.name)
+            self.assertEqual(row["strategy"], "auto_readiness")
+            self.assertEqual(row["validation_score"], 42)
+            self.assertFalse(row["ready_for_live"])
+            self.assertEqual(row["total_return"], 0.01)
+        finally:
+            report_path.unlink(missing_ok=True)
 
     def test_dashboard_compare_ranks_multiple_strategies(self):
         payload = {
