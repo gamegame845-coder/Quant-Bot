@@ -875,6 +875,10 @@ function renderPortfolioBrief(data) {
   const newsScore = Number(signal.newsScore ?? 50);
   const newsTone = signal.newsTone || "중립";
   const headline = signal.headline ? compactText(signal.headline, 58) : "최근 뉴스 신호는 중립입니다.";
+  const regime = data.marketRegime || {};
+  const regimeLabel = regime.label || "unknown";
+  const exposure = Number(regime.exposureScale ?? regime.exposure_scale ?? 0);
+  const regimeTone = regime.riskOn || regime.risk_on ? "positive" : "negative";
   const symbolProfit = best
     ? `${best.symbol} ${formatSignedMoney(best.totalProfit)}`
     : "종목 수익 대기";
@@ -903,6 +907,11 @@ function renderPortfolioBrief(data) {
       <span>뉴스 반영</span>
       <strong>${escapeHtml(newsTone)} ${formatNumber(newsScore, 0)}</strong>
       <small>${escapeHtml(headline)}</small>
+    </div>
+    <div class="portfolio-tile ${regimeTone}">
+      <span>장세 게이트</span>
+      <strong>${escapeHtml(regimeLabel)}</strong>
+      <small>노출 ${formatPct(exposure)} · ${escapeHtml(regime.reason || "시장 상태 확인 중")}</small>
     </div>
   `;
 }

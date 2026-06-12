@@ -9,6 +9,7 @@ from quantbot.auto_trader import (
     NewsSignal,
     PaperAutoTrader,
     asset_image_path,
+    classify_market_regime,
     group_bars,
     score_candidates,
 )
@@ -19,28 +20,43 @@ from quantbot.risk import RiskManager
 
 
 class AutoTraderTests(unittest.TestCase):
-    def test_scores_candidates(self):
-        bars = SyntheticDataSource(rows=120).fetch(["BTC/USDT", "ETH/USDT", "SOL/USDT"])
-        candidates = score_candidates(group_bars(bars))
-        self.assertEqual(len(candidates), 3)
+    def test_scores_candidates_with_stock_quality_gates(self):
+        bars = SyntheticDataSource(rows=180).fetch(["SPY", "QQQ", "AAPL", "MSFT", "005930.KS"])
+        grouped = group_bars(bars)
+        candidates = score_candidates(grouped)
+        self.assertGreaterEqual(len(candidates), 3)
         self.assertGreaterEqual(candidates[0].score, candidates[-1].score)
         self.assertGreater(candidates[0].price, 0)
         self.assertGreater(candidates[0].technical_score, 0)
-        self.assertIn(candidates[0].news_tone, {"긍정", "중립", "부정"})
+        self.assertGreater(candidates[0].quality_score, 0)
+        self.assertGreater(candidates[0].liquidity_score, 0)
+        self.assertGreaterEqual(candidates[0].relative_strength, 0)
+        self.assertIsInstance(candidates[0].news_tone, str)
 
     def test_news_signal_affects_candidate_score(self):
-        bars = SyntheticDataSource(rows=120).fetch(["BTC/USDT"])
+        bars = SyntheticDataSource(rows=180).fetch(["SPY", "QQQ", "MSFT"])
         grouped = group_bars(bars)
-        neutral = score_candidates(grouped)[0]
-        positive = score_candidates(
-            grouped,
-            {"BTC/USDT": NewsSignal(symbol="BTC/USDT", score=90, tone="긍정", headlines=["Bitcoin rally"])},
-        )[0]
+        neutral = next(item for item in score_candidates(grouped) if item.symbol == "MSFT")
+        positive = next(
+            item
+            for item in score_candidates(
+                grouped,
+                {"MSFT": NewsSignal(symbol="MSFT", score=90, tone="긍정", headlines=["Microsoft rally"])},
+            )
+            if item.symbol == "MSFT"
+        )
         self.assertGreater(positive.score, neutral.score)
         self.assertEqual(positive.news_tone, "긍정")
 
+    def test_market_regime_classifies_and_scales_exposure(self):
+        bars = SyntheticDataSource(rows=180).fetch(["SPY", "QQQ", "AAPL"])
+        regime = classify_market_regime(group_bars(bars))
+        self.assertIn(regime.label, {"risk-on", "neutral", "risk-off", "insufficient-data"})
+        self.assertGreaterEqual(regime.exposure_scale, 0)
+        self.assertLessEqual(regime.exposure_scale, 1)
+
     def test_synthetic_data_ends_near_today_by_default(self):
-        bars = SyntheticDataSource(rows=5).fetch(["BTC/USDT"])
+        bars = SyntheticDataSource(rows=5).fetch(["SPY"])
         latest = max(bar.timestamp for bar in bars)
         self.assertGreaterEqual(latest, datetime.now(tz=UTC) - timedelta(days=2))
 
@@ -52,7 +68,7 @@ class AutoTraderTests(unittest.TestCase):
             AutoTradeConfig(
                 source="synthetic",
                 symbols=["SPY", "QQQ", "AAPL", "005930.KS"],
-                rows=140,
+                rows=180,
                 top_k=2,
                 initial_capital=1_000,
             ),
@@ -60,7 +76,8 @@ class AutoTraderTests(unittest.TestCase):
         status = trader.run_once()
         self.assertEqual(len(status["config"]["symbols"]), 4)
         self.assertEqual(status["config"]["topK"], 2)
-        self.assertEqual(len(status["candidates"]), 4)
+        self.assertGreaterEqual(len(status["candidates"]), 1)
+        self.assertIn("marketRegime", status)
         self.assertGreater(status["equity"], 0)
         self.assertEqual(status["cycleCount"], 1)
         self.assertIn("totalProfit", status)
@@ -68,6 +85,7 @@ class AutoTraderTests(unittest.TestCase):
         self.assertIn("signalSummary", status)
         self.assertGreaterEqual(len(status["symbolPerformance"]), 1)
         self.assertIn("technicalScore", status["candidates"][0])
+        self.assertIn("qualityScore", status["candidates"][0])
         self.assertIn("newsScore", status["candidates"][0])
         self.assertIn("nextRunAt", status)
         self.assertIn("symbols", status["cycles"][-1])
@@ -129,8 +147,8 @@ class AutoTraderTests(unittest.TestCase):
         state_path = Path("reports/test_trade_reason_state.json")
         state_path.unlink(missing_ok=True)
         trader = PaperAutoTrader(state_path, AutoTradeConfig())
-        flat = Position(symbol="BTC/USDT")
-        held = Position(symbol="BTC/USDT", quantity=2, avg_price=100)
+        flat = Position(symbol="SPY")
+        held = Position(symbol="SPY", quantity=2, avg_price=100)
         self.assertEqual(trader._trade_reason(OrderSide.BUY, flat, 1, 0.25, 100), "entry_long")
         self.assertEqual(trader._trade_reason(OrderSide.BUY, held, 1, 0.5, 105), "add_long")
         self.assertEqual(trader._trade_reason(OrderSide.SELL, held, 1, 0.1, 130), "take_profit_partial")

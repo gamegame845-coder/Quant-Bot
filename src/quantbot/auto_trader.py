@@ -115,10 +115,23 @@ class CandidateScore:
     macd_gap: float
     bollinger_position: float
     sharpe: float
+    quality_score: float
+    liquidity_score: float
+    relative_strength: float
+    regime_alignment: float
     reason: str
     news_tone: str = "중립"
     news_headlines: list[str] = field(default_factory=list)
     news_updated_at: str | None = None
+
+
+@dataclass
+class MarketRegime:
+    label: str
+    risk_on: bool
+    exposure_scale: float
+    confidence: float
+    reason: str
 
 
 @dataclass
@@ -269,6 +282,7 @@ class PaperAutoTrader:
         self.positions: dict[str, Position] = {}
         self.trades: list[Trade] = []
         self.candidates: list[CandidateScore] = []
+        self.market_regime = MarketRegime("unknown", False, 0.0, 0.0, "waiting for market data")
         self.cycles: list[dict] = []
         self.last_prices: dict[str, float] = {}
         self.cycle_count = 0
@@ -287,6 +301,7 @@ class PaperAutoTrader:
                 self.positions = {}
                 self.trades = []
                 self.candidates = []
+                self.market_regime = MarketRegime("unknown", False, 0.0, 0.0, "waiting for market data")
                 self.cycles = []
                 self.last_prices = {}
                 self.cycle_count = 0
@@ -332,6 +347,7 @@ class PaperAutoTrader:
             self.positions = {}
             self.trades = []
             self.candidates = []
+            self.market_regime = MarketRegime("unknown", False, 0.0, 0.0, "waiting for market data")
             self.cycles = []
             self.last_prices = {}
             self.cycle_count = 0
@@ -356,8 +372,9 @@ class PaperAutoTrader:
             grouped = group_bars(bars)
             latest_prices = {symbol: values[-1].close for symbol, values in grouped.items() if values}
             self.last_prices.update(latest_prices)
+            self.market_regime = classify_market_regime(grouped)
             news_signals = self._news_signals(list(grouped))
-            self.candidates = score_candidates(grouped, news_signals)
+            self.candidates = score_candidates(grouped, news_signals, self.market_regime)
             targets = self._build_targets(self.candidates)
             orders = self._rebalance(targets, latest_prices)
             selected = [item.symbol for item in self.candidates if item.target_weight > 0]
@@ -392,6 +409,7 @@ class PaperAutoTrader:
                 "nextRunAt": self._next_run_at(),
                 "lastNote": self.cycles[-1]["note"] if self.cycles else "",
                 "signalSummary": self._signal_summary(),
+                "marketRegime": asdict(self.market_regime),
                 "config": serialize_auto_config(self.config),
                 "positions": [
                     {
@@ -422,6 +440,10 @@ class PaperAutoTrader:
                         "macdGap": item.macd_gap,
                         "bollingerPosition": item.bollinger_position,
                         "sharpe": item.sharpe,
+                        "qualityScore": item.quality_score,
+                        "liquidityScore": item.liquidity_score,
+                        "relativeStrength": item.relative_strength,
+                        "regimeAlignment": item.regime_alignment,
                         "reason": item.reason,
                         "newsTone": item.news_tone,
                         "newsHeadlines": item.news_headlines,
@@ -527,11 +549,12 @@ class PaperAutoTrader:
         return self.news_provider.for_symbols(symbols)
 
     def _build_targets(self, candidates: list[CandidateScore]) -> dict[str, float]:
-        selected = [item for item in sorted(candidates, key=lambda row: row.score, reverse=True)[: self.config.top_k] if item.score >= 35]
+        score_floor = 60.0 if self.market_regime.risk_on else 66.0
+        selected = [item for item in sorted(candidates, key=lambda row: row.score, reverse=True)[: self.config.top_k] if item.score >= score_floor]
         total_score = sum(max(0.0, item.score) for item in selected)
         raw_targets = {item.symbol: 0.0 for item in candidates}
         if total_score > 0:
-            investable = min(self.config.risk.max_gross_exposure, 1.0 - self.config.risk.min_cash_weight)
+            investable = min(self.config.risk.max_gross_exposure, 1.0 - self.config.risk.min_cash_weight) * self.market_regime.exposure_scale
             for item in selected:
                 raw_targets[item.symbol] = investable * item.score / total_score
         snapshot = PortfolioSnapshot(
@@ -743,16 +766,23 @@ class PaperAutoTrader:
 def score_candidates(
     grouped: dict[str, list[Bar]],
     news_signals: dict[str, NewsSignal] | None = None,
+    market_regime: MarketRegime | None = None,
 ) -> list[CandidateScore]:
+    regime = market_regime or classify_market_regime(grouped)
+    benchmark_returns = benchmark_return_series(grouped)
     scores = []
     for symbol, bars in grouped.items():
-        if len(bars) < 35:
+        if len(bars) < 90:
             continue
         closes = [bar.close for bar in bars]
         price = closes[-1]
         momentum_30d = price / closes[-min(31, len(closes))] - 1.0
+        momentum_60d = price / closes[-min(61, len(closes))] - 1.0
+        momentum_120d = price / closes[-min(121, len(closes))] - 1.0
         trend_base = sma(closes, min(50, len(closes)))
+        long_trend_base = sma(closes, min(120, len(closes)))
         trend_gap = price / trend_base - 1.0 if trend_base else 0.0
+        long_trend_gap = price / long_trend_base - 1.0 if long_trend_base else 0.0
         vol = realized_volatility(closes, min(20, len(closes) - 1)) or 0.0
         drawdown = max_drawdown(closes[-min(90, len(closes)) :])
         rsi_value = rsi(closes, min(14, len(closes) - 1)) or 50.0
@@ -765,9 +795,28 @@ def score_candidates(
             bollinger_position = clamp((price - lower) / max(upper - lower, 1e-9), 0.0, 1.0)
         recent_returns = returns(closes[-min(61, len(closes)) :])
         sharpe = annualized_sharpe(recent_returns)
+        downside_vol = downside_volatility(recent_returns)
+        liquidity_score = dollar_volume_score(bars)
+        relative_strength = relative_strength_score(recent_returns, benchmark_returns)
+        quality_score = quality_gate_score(
+            momentum_30d=momentum_30d,
+            momentum_60d=momentum_60d,
+            momentum_120d=momentum_120d,
+            trend_gap=trend_gap,
+            long_trend_gap=long_trend_gap,
+            volatility=vol,
+            downside_volatility=downside_vol,
+            drawdown=drawdown,
+            rsi_value=rsi_value,
+            liquidity_score=liquidity_score,
+            relative_strength=relative_strength,
+        )
+        if quality_score < 52.0:
+            continue
         news = (news_signals or {}).get(symbol, NewsSignal(symbol=symbol))
-        momentum_score = clamp(50.0 + momentum_30d * 220.0, 0.0, 100.0)
-        trend_score = clamp(50.0 + trend_gap * 300.0, 0.0, 100.0)
+        regime_alignment = 100.0 if regime.risk_on or long_trend_gap > 0 else clamp(48.0 + long_trend_gap * 280.0, 0.0, 72.0)
+        momentum_score = clamp(48.0 + momentum_30d * 120.0 + momentum_60d * 90.0 + momentum_120d * 55.0, 0.0, 100.0)
+        trend_score = clamp(50.0 + trend_gap * 210.0 + long_trend_gap * 130.0, 0.0, 100.0)
         vol_score = clamp(100.0 - vol * 90.0, 0.0, 100.0)
         drawdown_score = clamp(100.0 - drawdown * 220.0, 0.0, 100.0)
         rsi_score = clamp(100.0 - abs(rsi_value - 55.0) * 2.0, 0.0, 100.0)
@@ -775,16 +824,20 @@ def score_candidates(
         bollinger_score = clamp(100.0 - abs(bollinger_position - 0.58) * 130.0, 0.0, 100.0)
         sharpe_score = clamp(50.0 + sharpe * 14.0, 0.0, 100.0)
         technical_score = (
-            momentum_score * 0.24
-            + trend_score * 0.20
-            + vol_score * 0.14
-            + drawdown_score * 0.12
+            momentum_score * 0.18
+            + trend_score * 0.16
+            + vol_score * 0.10
+            + drawdown_score * 0.10
             + rsi_score * 0.10
-            + macd_score * 0.10
-            + bollinger_score * 0.06
-            + sharpe_score * 0.04
+            + macd_score * 0.08
+            + bollinger_score * 0.05
+            + sharpe_score * 0.08
+            + liquidity_score * 0.06
+            + relative_strength * 0.06
+            + quality_score * 0.08
+            + regime_alignment * 0.05
         )
-        score = (technical_score * 0.82) + (news.score * 0.18)
+        score = (technical_score * 0.86) + (news.score * 0.14)
         reason = explain_score(momentum_30d, trend_gap, vol, drawdown, rsi_value, macd_gap, bollinger_position, sharpe, news)
         scores.append(
             CandidateScore(
@@ -802,6 +855,10 @@ def score_candidates(
                 macd_gap=macd_gap,
                 bollinger_position=bollinger_position,
                 sharpe=sharpe,
+                quality_score=round(quality_score, 4),
+                liquidity_score=round(liquidity_score, 4),
+                relative_strength=round(relative_strength, 4),
+                regime_alignment=round(regime_alignment, 4),
                 reason=reason,
                 news_tone=news.tone,
                 news_headlines=list(news.headlines),
@@ -818,6 +875,126 @@ def annualized_sharpe(values: list[float]) -> float:
     if stdev == 0:
         return 0.0
     return (mean(values) / stdev) * math.sqrt(252)
+
+
+def downside_volatility(values: list[float]) -> float:
+    downside = [min(0.0, value) for value in values]
+    if not downside:
+        return 0.0
+    return math.sqrt(sum(value * value for value in downside) / len(downside)) * math.sqrt(252)
+
+
+def dollar_volume_score(bars: list[Bar]) -> float:
+    recent = bars[-min(20, len(bars)) :]
+    if not recent:
+        return 0.0
+    avg_dollar_volume = mean([bar.close * max(0.0, bar.volume) for bar in recent])
+    if avg_dollar_volume <= 0:
+        return 55.0
+    return clamp(30.0 + math.log10(avg_dollar_volume) * 8.0, 0.0, 100.0)
+
+
+def benchmark_return_series(grouped: dict[str, list[Bar]]) -> list[float]:
+    for symbol in ["SPY", "QQQ", "VTI", "005930.KS"]:
+        bars = grouped.get(symbol)
+        if bars and len(bars) >= 30:
+            return returns([bar.close for bar in bars[-61:]])
+    market_index = []
+    rows_by_index: dict[int, list[float]] = {}
+    for bars in grouped.values():
+        for index, bar in enumerate(bars[-61:]):
+            rows_by_index.setdefault(index, []).append(bar.close)
+    for index in sorted(rows_by_index):
+        values = rows_by_index[index]
+        if values:
+            market_index.append(mean(values))
+    return returns(market_index)
+
+
+def relative_strength_score(asset_returns: list[float], benchmark_returns: list[float]) -> float:
+    if len(asset_returns) < 5 or len(benchmark_returns) < 5:
+        return 50.0
+    count = min(len(asset_returns), len(benchmark_returns))
+    asset_total = math.prod([1.0 + value for value in asset_returns[-count:]]) - 1.0
+    benchmark_total = math.prod([1.0 + value for value in benchmark_returns[-count:]]) - 1.0
+    return clamp(50.0 + (asset_total - benchmark_total) * 180.0, 0.0, 100.0)
+
+
+def quality_gate_score(
+    *,
+    momentum_30d: float,
+    momentum_60d: float,
+    momentum_120d: float,
+    trend_gap: float,
+    long_trend_gap: float,
+    volatility: float,
+    downside_volatility: float,
+    drawdown: float,
+    rsi_value: float,
+    liquidity_score: float,
+    relative_strength: float,
+) -> float:
+    positive_trend = 1.0 if trend_gap > 0 and long_trend_gap > -0.02 else 0.0
+    positive_momentum = 1.0 if momentum_30d > 0 and momentum_60d > -0.03 and momentum_120d > -0.08 else 0.0
+    controlled_risk = 1.0 if volatility <= 0.75 and downside_volatility <= 0.50 and drawdown <= 0.22 else 0.0
+    not_overheated = 1.0 if 32.0 <= rsi_value <= 78.0 else 0.0
+    quality = (
+        positive_trend * 24.0
+        + positive_momentum * 22.0
+        + controlled_risk * 20.0
+        + not_overheated * 10.0
+        + liquidity_score * 0.12
+        + relative_strength * 0.12
+    )
+    return clamp(quality, 0.0, 100.0)
+
+
+def classify_market_regime(grouped: dict[str, list[Bar]]) -> MarketRegime:
+    reference = None
+    for symbol in ["SPY", "QQQ", "VTI", "005930.KS"]:
+        bars = grouped.get(symbol)
+        if bars and len(bars) >= 120:
+            reference = [bar.close for bar in bars]
+            break
+    if reference is None:
+        reference = _market_index(grouped)
+    if len(reference) < 60:
+        return MarketRegime("insufficient-data", False, 0.35, 0.0, "not enough data for regime filter")
+
+    short_ma = sma(reference, min(50, len(reference)))
+    long_ma = sma(reference, min(120, len(reference)))
+    if short_ma is None or long_ma is None or long_ma <= 0:
+        return MarketRegime("insufficient-data", False, 0.35, 0.0, "moving averages unavailable")
+    current = reference[-1]
+    long_momentum = current / reference[-min(121, len(reference))] - 1.0
+    recent_drop = max_drawdown(reference[-min(45, len(reference)) :])
+    trend_strength = current / long_ma - 1.0
+
+    if current > short_ma > long_ma and long_momentum > 0 and recent_drop < 0.08:
+        confidence = clamp(58.0 + trend_strength * 240.0 + long_momentum * 80.0, 0.0, 100.0)
+        return MarketRegime("risk-on", True, 1.0, confidence, "market trend and momentum are positive")
+    if current > long_ma and long_momentum > -0.04 and recent_drop < 0.14:
+        confidence = clamp(48.0 + trend_strength * 160.0, 0.0, 100.0)
+        return MarketRegime("neutral", True, 0.65, confidence, "market is mixed, exposure reduced")
+    confidence = clamp(55.0 + recent_drop * 220.0 + abs(min(0.0, long_momentum)) * 120.0, 0.0, 100.0)
+    return MarketRegime("risk-off", False, 0.25, confidence, "market trend is weak, capital preservation mode")
+
+
+def _market_index(grouped: dict[str, list[Bar]]) -> list[float]:
+    if not grouped:
+        return []
+    window = min(180, max(len(bars) for bars in grouped.values()))
+    rows_by_index: dict[int, list[float]] = {}
+    for bars in grouped.values():
+        tail = bars[-window:]
+        if len(tail) < 30:
+            continue
+        base = tail[0].close
+        if base <= 0:
+            continue
+        for index, bar in enumerate(tail):
+            rows_by_index.setdefault(index, []).append(bar.close / base)
+    return [mean(values) for _, values in sorted(rows_by_index.items()) if values]
 
 
 def explain_score(
