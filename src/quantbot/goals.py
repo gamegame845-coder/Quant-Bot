@@ -237,7 +237,7 @@ def build_goal_plan(payload: dict) -> GoalPlan:
         initial_capital=capital,
         rows=360,
         top_k=top_k,
-        interval_seconds=30,
+        interval_seconds=5,
         fee_bps=8.0,
         slippage_bps=4.0,
         risk=risk,

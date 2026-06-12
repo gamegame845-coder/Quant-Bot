@@ -1,15 +1,21 @@
 from __future__ import annotations
 
 import json
+import math
+import os
 import threading
 import time
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from statistics import mean, pstdev
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
+from xml.etree import ElementTree as ET
 
 from quantbot.config import BacktestConfig
 from quantbot.data import AutoRouteDataSource, CcxtOhlcvSource, CsvDataSource, SyntheticDataSource, YahooFinanceSource
-from quantbot.indicators import max_drawdown, realized_volatility, returns, rsi, sma
+from quantbot.indicators import bollinger, macd, max_drawdown, realized_volatility, returns, rsi, sma
 from quantbot.monitoring import build_health_report, serialize_health
 from quantbot.models import Bar, OrderSide, PortfolioSnapshot, Position, Trade
 from quantbot.risk import RiskConfig, RiskManager
@@ -22,10 +28,11 @@ class AutoTradeConfig:
     initial_capital: float = 1_000.0
     rows: int = 260
     top_k: int = 3
-    interval_seconds: int = 30
+    interval_seconds: int = 5
     fee_bps: float = 10.0
     slippage_bps: float = 5.0
     csv_path: str | None = None
+    use_news: bool = True
     risk: RiskConfig = field(default_factory=RiskConfig.student_default)
 
     def __post_init__(self) -> None:
@@ -46,10 +53,11 @@ class AutoTradeConfig:
             initial_capital=float(payload.get("initialCapital", payload.get("initial_capital", 1_000.0))),
             rows=int(payload.get("rows", 260)),
             top_k=max(1, int(payload.get("topK", payload.get("top_k", 3)))),
-            interval_seconds=max(5, int(payload.get("intervalSeconds", payload.get("interval_seconds", 30)))),
+            interval_seconds=max(2, int(payload.get("intervalSeconds", payload.get("interval_seconds", 5)))),
             fee_bps=float(payload.get("feeBps", payload.get("fee_bps", 10.0))),
             slippage_bps=float(payload.get("slippageBps", payload.get("slippage_bps", 5.0))),
             csv_path=payload.get("csvPath") or payload.get("csv_path"),
+            use_news=bool_from_payload(payload.get("useNews", payload.get("use_news", True))),
             risk=RiskConfig(
                 max_position_weight=float(risk_payload.get("max_position_weight", risk_default.max_position_weight)),
                 max_gross_exposure=float(risk_payload.get("max_gross_exposure", risk_default.max_gross_exposure)),
@@ -71,12 +79,153 @@ class CandidateScore:
     price: float
     score: float
     target_weight: float
+    technical_score: float
+    news_score: float
     momentum_30d: float
     trend_gap: float
     volatility: float
     drawdown: float
     rsi: float
+    macd_gap: float
+    bollinger_position: float
+    sharpe: float
     reason: str
+    news_tone: str = "중립"
+    news_headlines: list[str] = field(default_factory=list)
+    news_updated_at: str | None = None
+
+
+@dataclass
+class NewsSignal:
+    symbol: str
+    score: float = 50.0
+    tone: str = "중립"
+    headlines: list[str] = field(default_factory=list)
+    updated_at: str | None = None
+    source: str = "news-rss"
+
+
+class NewsSignalProvider:
+    cache_seconds = 600.0
+    positive_terms = {
+        "상승",
+        "급등",
+        "호재",
+        "반등",
+        "최고",
+        "승인",
+        "개선",
+        "성장",
+        "흑자",
+        "surge",
+        "rally",
+        "beat",
+        "upgrade",
+        "approval",
+        "growth",
+        "record",
+        "partnership",
+        "profit",
+    }
+    negative_terms = {
+        "하락",
+        "급락",
+        "악재",
+        "손실",
+        "소송",
+        "규제",
+        "해킹",
+        "적자",
+        "경고",
+        "fall",
+        "drop",
+        "downgrade",
+        "lawsuit",
+        "hack",
+        "ban",
+        "loss",
+        "warning",
+        "probe",
+    }
+    symbol_terms = {
+        "BTC": "Bitcoin OR BTC",
+        "ETH": "Ethereum OR ETH",
+        "SOL": "Solana OR SOL",
+        "BNB": "BNB",
+        "XRP": "XRP",
+        "ADA": "Cardano OR ADA",
+        "AVAX": "Avalanche OR AVAX",
+        "LINK": "Chainlink OR LINK",
+        "SPY": "S&P 500 ETF OR SPY",
+        "QQQ": "Nasdaq ETF OR QQQ",
+        "TLT": "Treasury ETF OR TLT",
+        "GLD": "Gold ETF OR GLD",
+    }
+
+    def __init__(self, timeout_seconds: float = 3.0):
+        self.timeout_seconds = timeout_seconds
+        self.cache: dict[str, tuple[float, NewsSignal]] = {}
+
+    def for_symbols(self, symbols: list[str]) -> dict[str, NewsSignal]:
+        return {symbol: self.for_symbol(symbol) for symbol in symbols}
+
+    def for_symbol(self, symbol: str) -> NewsSignal:
+        cached = self.cache.get(symbol)
+        now = time.monotonic()
+        if cached and now - cached[0] < self.cache_seconds:
+            return cached[1]
+        query = self.query_for_symbol(symbol)
+        url = self.google_news_url(query)
+        try:
+            request = Request(url, headers={"User-Agent": "Quantbot/0.1"})
+            with urlopen(request, timeout=self.timeout_seconds) as response:
+                raw = response.read(256_000)
+            headlines = self.parse_headlines(raw)
+        except Exception:
+            signal = NewsSignal(symbol=symbol, source="news-unavailable")
+            self.cache[symbol] = (now, signal)
+            return signal
+        signal = self.score_headlines(symbol, headlines[:8])
+        self.cache[symbol] = (now, signal)
+        return signal
+
+    def query_for_symbol(self, symbol: str) -> str:
+        base = symbol.split("/")[0].upper()
+        base = base.replace(".KS", "").replace(".KQ", "")
+        return self.symbol_terms.get(base, base)
+
+    def google_news_url(self, query: str) -> str:
+        params = urlencode({"q": f"{query} when:1d", "hl": "ko", "gl": "KR", "ceid": "KR:ko"})
+        return f"https://news.google.com/rss/search?{params}"
+
+    def parse_headlines(self, raw: bytes) -> list[str]:
+        root = ET.fromstring(raw)
+        rows = []
+        for item in root.findall(".//item"):
+            title = item.findtext("title") or ""
+            description = item.findtext("description") or ""
+            text = " ".join(part.strip() for part in [title, description] if part.strip())
+            if text:
+                rows.append(text)
+        return rows
+
+    def score_headlines(self, symbol: str, headlines: list[str]) -> NewsSignal:
+        if not headlines:
+            return NewsSignal(symbol=symbol, source="news-empty")
+        raw_score = 0
+        for headline in headlines:
+            lower = headline.lower()
+            raw_score += sum(1 for term in self.positive_terms if term.lower() in lower)
+            raw_score -= sum(1 for term in self.negative_terms if term.lower() in lower)
+        score = clamp(50.0 + raw_score * 8.0, 0.0, 100.0)
+        tone = "긍정" if score >= 58 else "부정" if score <= 42 else "중립"
+        return NewsSignal(
+            symbol=symbol,
+            score=round(score, 2),
+            tone=tone,
+            headlines=[headline[:140] for headline in headlines[:3]],
+            updated_at=datetime.now(tz=UTC).isoformat(),
+        )
 
 
 class PaperAutoTrader:
@@ -84,6 +233,7 @@ class PaperAutoTrader:
         self.state_path = Path(state_path)
         self.config = config or AutoTradeConfig()
         self.risk_manager = RiskManager(self.config.risk)
+        self.news_provider = NewsSignalProvider()
         self.lock = threading.RLock()
         self.thread: threading.Thread | None = None
         self.stop_event = threading.Event()
@@ -180,7 +330,8 @@ class PaperAutoTrader:
             grouped = group_bars(bars)
             latest_prices = {symbol: values[-1].close for symbol, values in grouped.items() if values}
             self.last_prices.update(latest_prices)
-            self.candidates = score_candidates(grouped)
+            news_signals = self._news_signals(list(grouped))
+            self.candidates = score_candidates(grouped, news_signals)
             targets = self._build_targets(self.candidates)
             orders = self._rebalance(targets, latest_prices)
             selected = [item.symbol for item in self.candidates if item.target_weight > 0]
@@ -214,6 +365,7 @@ class PaperAutoTrader:
                 "lastRunAt": self.last_run_at,
                 "nextRunAt": self._next_run_at(),
                 "lastNote": self.cycles[-1]["note"] if self.cycles else "",
+                "signalSummary": self._signal_summary(),
                 "config": serialize_auto_config(self.config),
                 "positions": [
                     {
@@ -234,12 +386,20 @@ class PaperAutoTrader:
                         "price": item.price,
                         "score": item.score,
                         "targetWeight": item.target_weight,
+                        "technicalScore": item.technical_score,
+                        "newsScore": item.news_score,
                         "momentum30d": item.momentum_30d,
                         "trendGap": item.trend_gap,
                         "volatility": item.volatility,
                         "drawdown": item.drawdown,
                         "rsi": item.rsi,
+                        "macdGap": item.macd_gap,
+                        "bollingerPosition": item.bollinger_position,
+                        "sharpe": item.sharpe,
                         "reason": item.reason,
+                        "newsTone": item.news_tone,
+                        "newsHeadlines": item.news_headlines,
+                        "newsUpdatedAt": item.news_updated_at,
                         "image": asset_image_path(item.symbol),
                     }
                     for item in self.candidates
@@ -259,6 +419,8 @@ class PaperAutoTrader:
         config_payload = payload.get("config")
         if config_payload:
             self.config = AutoTradeConfig.from_payload(config_payload)
+            if self.config.interval_seconds > 5:
+                self.config.interval_seconds = 5
             self.risk_manager = RiskManager(self.config.risk)
         self.cash = float(payload.get("cash", self.config.initial_capital))
         self.positions = {
@@ -330,6 +492,13 @@ class PaperAutoTrader:
         if self.config.source == "auto":
             return AutoRouteDataSource(rows=self.config.rows).fetch(self.config.symbols)
         raise ValueError(f"알 수 없는 데이터 소스: {self.config.source}")
+
+    def _news_signals(self, symbols: list[str]) -> dict[str, NewsSignal]:
+        if not self.config.use_news or self.config.source in {"synthetic", "csv"}:
+            return {symbol: NewsSignal(symbol=symbol, source="news-disabled") for symbol in symbols}
+        if str(os.getenv("QUANTBOT_ENABLE_NEWS", "1")).lower() in {"0", "false", "no", "off"}:
+            return {symbol: NewsSignal(symbol=symbol, source="news-disabled") for symbol in symbols}
+        return self.news_provider.for_symbols(symbols)
 
     def _build_targets(self, candidates: list[CandidateScore]) -> dict[str, float]:
         selected = [item for item in sorted(candidates, key=lambda row: row.score, reverse=True)[: self.config.top_k] if item.score >= 35]
@@ -449,6 +618,37 @@ class PaperAutoTrader:
             return None
         return (last_run + timedelta(seconds=self.config.interval_seconds)).isoformat()
 
+    def _signal_summary(self) -> dict:
+        if not self.candidates:
+            return {
+                "label": "신호 대기",
+                "score": 0.0,
+                "technicalScore": 0.0,
+                "newsScore": 50.0,
+                "newsTone": "중립",
+                "headline": "",
+            }
+        leader = max(self.candidates, key=lambda item: item.score)
+        if leader.score >= 70:
+            label = "매수 우위"
+        elif leader.score >= 55:
+            label = "관찰 우위"
+        elif leader.score <= 38:
+            label = "방어 우위"
+        else:
+            label = "중립"
+        return {
+            "symbol": leader.symbol,
+            "label": label,
+            "score": leader.score,
+            "technicalScore": leader.technical_score,
+            "newsScore": leader.news_score,
+            "newsTone": leader.news_tone,
+            "headline": leader.news_headlines[0] if leader.news_headlines else "",
+            "reason": leader.reason,
+            "updatedAt": leader.news_updated_at,
+        }
+
     def _symbol_performance(self, equity: float) -> list[dict]:
         ledgers: dict[str, dict] = {}
         for trade in self.trades:
@@ -514,7 +714,10 @@ class PaperAutoTrader:
         return sorted(rows, key=lambda item: abs(item["value"]) + abs(item["totalProfit"]), reverse=True)
 
 
-def score_candidates(grouped: dict[str, list[Bar]]) -> list[CandidateScore]:
+def score_candidates(
+    grouped: dict[str, list[Bar]],
+    news_signals: dict[str, NewsSignal] | None = None,
+) -> list[CandidateScore]:
     scores = []
     for symbol, bars in grouped.items():
         if len(bars) < 35:
@@ -527,40 +730,89 @@ def score_candidates(grouped: dict[str, list[Bar]]) -> list[CandidateScore]:
         vol = realized_volatility(closes, min(20, len(closes) - 1)) or 0.0
         drawdown = max_drawdown(closes[-min(90, len(closes)) :])
         rsi_value = rsi(closes, min(14, len(closes) - 1)) or 50.0
+        macd_line, macd_signal = macd(closes) or (0.0, 0.0)
+        macd_gap = (macd_line - macd_signal) / price if price else 0.0
+        band = bollinger(closes, min(20, len(closes)))
+        bollinger_position = 0.5
+        if band:
+            lower, _, upper = band
+            bollinger_position = clamp((price - lower) / max(upper - lower, 1e-9), 0.0, 1.0)
+        recent_returns = returns(closes[-min(61, len(closes)) :])
+        sharpe = annualized_sharpe(recent_returns)
+        news = (news_signals or {}).get(symbol, NewsSignal(symbol=symbol))
         momentum_score = clamp(50.0 + momentum_30d * 220.0, 0.0, 100.0)
         trend_score = clamp(50.0 + trend_gap * 300.0, 0.0, 100.0)
         vol_score = clamp(100.0 - vol * 90.0, 0.0, 100.0)
         drawdown_score = clamp(100.0 - drawdown * 220.0, 0.0, 100.0)
         rsi_score = clamp(100.0 - abs(rsi_value - 55.0) * 2.0, 0.0, 100.0)
-        score = (
-            momentum_score * 0.35
-            + trend_score * 0.25
-            + vol_score * 0.18
+        macd_score = clamp(50.0 + macd_gap * 8_000.0, 0.0, 100.0)
+        bollinger_score = clamp(100.0 - abs(bollinger_position - 0.58) * 130.0, 0.0, 100.0)
+        sharpe_score = clamp(50.0 + sharpe * 14.0, 0.0, 100.0)
+        technical_score = (
+            momentum_score * 0.24
+            + trend_score * 0.20
+            + vol_score * 0.14
             + drawdown_score * 0.12
             + rsi_score * 0.10
+            + macd_score * 0.10
+            + bollinger_score * 0.06
+            + sharpe_score * 0.04
         )
-        reason = explain_score(momentum_30d, trend_gap, vol, drawdown, rsi_value)
+        score = (technical_score * 0.82) + (news.score * 0.18)
+        reason = explain_score(momentum_30d, trend_gap, vol, drawdown, rsi_value, macd_gap, bollinger_position, sharpe, news)
         scores.append(
             CandidateScore(
                 symbol=symbol,
                 price=price,
                 score=round(score, 4),
                 target_weight=0.0,
+                technical_score=round(technical_score, 4),
+                news_score=round(news.score, 4),
                 momentum_30d=momentum_30d,
                 trend_gap=trend_gap,
                 volatility=vol,
                 drawdown=drawdown,
                 rsi=rsi_value,
+                macd_gap=macd_gap,
+                bollinger_position=bollinger_position,
+                sharpe=sharpe,
                 reason=reason,
+                news_tone=news.tone,
+                news_headlines=list(news.headlines),
+                news_updated_at=news.updated_at,
             )
         )
     return sorted(scores, key=lambda item: item.score, reverse=True)
 
 
-def explain_score(momentum_30d: float, trend_gap: float, vol: float, drawdown: float, rsi_value: float) -> str:
+def annualized_sharpe(values: list[float]) -> float:
+    if len(values) < 5:
+        return 0.0
+    stdev = pstdev(values)
+    if stdev == 0:
+        return 0.0
+    return (mean(values) / stdev) * math.sqrt(252)
+
+
+def explain_score(
+    momentum_30d: float,
+    trend_gap: float,
+    vol: float,
+    drawdown: float,
+    rsi_value: float,
+    macd_gap: float,
+    bollinger_position: float,
+    sharpe: float,
+    news: NewsSignal,
+) -> str:
     parts = []
     parts.append("최근에 잘 올라감" if momentum_30d > 0 else "최근 흐름이 약함")
     parts.append("큰 흐름이 위쪽" if trend_gap > 0 else "큰 흐름이 아래쪽")
+    parts.append("MACD 매수 신호" if macd_gap > 0 else "MACD 약세")
+    if bollinger_position >= 0.86:
+        parts.append("상단 밴드 근접")
+    elif bollinger_position <= 0.18:
+        parts.append("하단 밴드 근접")
     if vol < 0.45:
         parts.append("덜 흔들림")
     elif vol > 0.8:
@@ -571,6 +823,11 @@ def explain_score(momentum_30d: float, trend_gap: float, vol: float, drawdown: f
         parts.append("너무 오른 느낌")
     elif rsi_value < 35:
         parts.append("싸 보이는 구간")
+    if sharpe > 1.0:
+        parts.append("수익률 안정적")
+    elif sharpe < -0.5:
+        parts.append("최근 보상 약함")
+    parts.append(f"뉴스 {news.tone}")
     return ", ".join(parts)
 
 
@@ -594,6 +851,7 @@ def serialize_auto_config(config: AutoTradeConfig) -> dict:
         "feeBps": config.fee_bps,
         "slippageBps": config.slippage_bps,
         "csvPath": config.csv_path,
+        "useNews": config.use_news,
         "risk": asdict(config.risk),
     }
 
@@ -631,6 +889,14 @@ def asset_image_path(symbol: str) -> str:
     if "/" in symbol:
         return f"https://cdn.jsdelivr.net/gh/spothq/cryptocurrency-icons@master/svg/color/{base.lower()}.svg"
     return f"https://static2.finnhub.io/file/publicdatany/finnhubimage/stock_logo/{base}.png"
+
+
+def bool_from_payload(value: object) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return value.strip().lower() not in {"0", "false", "no", "off"}
+    return bool(value)
 
 
 def clamp(value: float, low: float, high: float) -> float:

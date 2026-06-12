@@ -1,0 +1,46 @@
+import unittest
+
+from quantbot.backtester import Backtester
+from quantbot.config import BacktestConfig
+from quantbot.data import SyntheticDataSource
+from quantbot.risk import RiskManager
+from quantbot.strategies import create_strategy
+from quantbot.validation import build_validation_report
+
+
+class ValidationTests(unittest.TestCase):
+    def test_validation_report_blocks_synthetic_live_claims(self):
+        config = BacktestConfig(
+            source="synthetic",
+            symbols=["BTC/USDT", "ETH/USDT"],
+            strategy="sma_crossover",
+            strategy_params={"fast": 5, "slow": 15, "weight": 0.8},
+            initial_capital=1000,
+            rows=160,
+        )
+        bars = SyntheticDataSource(rows=160).fetch(config.symbols)
+        strategy = create_strategy(config.strategy, **config.strategy_params)
+        result = Backtester(
+            initial_capital=config.initial_capital,
+            fee_bps=config.fee_bps,
+            slippage_bps=config.slippage_bps,
+            risk_manager=RiskManager(config.risk),
+        ).run(bars, strategy)
+
+        report = build_validation_report(config, bars, result)
+        checks = {check["key"]: check for check in report["checks"]}
+
+        self.assertIn("generatedAt", report)
+        self.assertIn("holdout", report)
+        self.assertIn("walkForward", report)
+        self.assertIn("stress", report)
+        self.assertFalse(report["readyForLive"])
+        self.assertFalse(checks["real_market_data"]["passed"])
+        self.assertTrue(report["holdout"]["available"])
+        self.assertTrue(report["stress"]["available"])
+        self.assertGreaterEqual(report["walkForward"]["foldCount"], 1)
+        self.assertGreaterEqual(len(report["recommendations"]), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -51,6 +51,8 @@ const kstFormatter = new Intl.DateTimeFormat("ko-KR", {
 });
 let chartResizeFrame = 0;
 let statusLoadTimer = 0;
+let autoRefreshTimer = 0;
+let liveClockTimer = 0;
 
 const elements = {
   status: $("#statusLine"),
@@ -303,6 +305,7 @@ function planToAutoPayload(plan) {
     intervalSeconds: plan.intervalSeconds,
     feeBps: plan.feeBps,
     slippageBps: plan.slippageBps,
+    useNews: plan.source !== "synthetic" && plan.source !== "csv",
     risk: plan.risk,
   };
 }
@@ -318,7 +321,7 @@ function applyPlan(plan) {
   $("#feeInput").value = plan.feeBps ?? 8;
   $("#slippageInput").value = plan.slippageBps ?? 4;
   if (elements.autoTopK) elements.autoTopK.value = 1;
-  if (elements.autoInterval) elements.autoInterval.value = plan.intervalSeconds ?? 30;
+  if (elements.autoInterval) elements.autoInterval.value = plan.intervalSeconds ?? 5;
   for (const [key, selector] of Object.entries(riskMap)) {
     if (plan.risk?.[key] !== undefined) $(selector).value = plan.risk[key];
   }
@@ -590,7 +593,7 @@ function renderConfigs() {
 function renderReports(reports) {
   elements.reports.innerHTML = "";
   if (!reports.length) {
-    elements.reports.innerHTML = `<tr><td colspan="5">저장된 기록 없음</td></tr>`;
+    elements.reports.innerHTML = `<tr><td colspan="6">저장된 기록 없음</td></tr>`;
     return;
   }
   const fragment = document.createDocumentFragment();
@@ -602,10 +605,22 @@ function renderReports(reports) {
       <td>${formatMoney(report.final_equity)}</td>
       <td class="${classFor(report.total_return)}">${formatSignedPct(report.total_return)}</td>
       <td class="negative">${formatLossPct(report.max_drawdown)}</td>
+      <td>${reportValidationBadge(report)}</td>
     `;
     fragment.append(row);
   }
   elements.reports.append(fragment);
+}
+
+function reportValidationBadge(report) {
+  const score = report.validation_score ?? report.validationScore;
+  const ready = report.ready_for_live ?? report.readyForLive;
+  if (score === undefined || score === null) {
+    return `<span class="badge">검증 없음</span>`;
+  }
+  const label = ready ? "검토 가능" : "보류";
+  const tone = ready ? "validation-pass" : "validation-hold";
+  return `<span class="badge ${tone}" title="${escapeHtml(report.validation_verdict || "")}">${label} ${formatInteger(score)}</span>`;
 }
 
 function renderEmptyState() {
@@ -758,7 +773,8 @@ function buildAutoPayload() {
     payload.symbols = [symbol];
   }
   payload.topK = 1;
-  payload.intervalSeconds = Number(elements.autoInterval.value || 30);
+  payload.intervalSeconds = Number(elements.autoInterval.value || 5);
+  payload.useNews = payload.source !== "synthetic" && payload.source !== "csv";
   return payload;
 }
 
@@ -798,6 +814,7 @@ function renderAutoStatusCard(data) {
   elements.autoStatus.innerHTML = `
     <span>자동 연습 상태</span>
     <strong>${state}</strong>
+    <small class="live-line"><i></i>실시간 갱신 중 · ${data.config?.intervalSeconds || 5}초 주기</small>
     <small>총 손익 ${formatSignedMoney(data.totalProfit)} · ${data.cycleCount || 0}회 확인${lastRun}${nextRun}</small>
     <small>살펴보는 종목 ${escapeHtml(symbols)}</small>
     <small>${healthText}</small>
@@ -812,36 +829,46 @@ function renderAutoStatusCard(data) {
 function renderPortfolioBrief(data) {
   const initialCapital = Number(data.initialCapital || data.config?.initialCapital || 0);
   const equity = Number(data.equity || 0);
-  const cash = Number(data.cash || 0);
   const rows = data.symbolPerformance || [];
-  const investedValue = Number(data.investedValue || rows.reduce((sum, row) => sum + Number(row.value || 0), 0));
   const totalProfit = Number(data.totalProfit ?? (initialCapital ? equity - initialCapital : 0));
   const totalProfitPct = Number(data.totalProfitPct ?? (initialCapital ? totalProfit / initialCapital : 0));
-  const exposurePct = equity ? investedValue / equity : 0;
-  const activeCount = rows.filter((row) => Number(row.quantity || 0) > 0).length;
-  const holdingText = activeCount
-    ? `${activeCount}개 · ${formatPct(exposurePct)} 운용 중`
-    : "보유 없음";
+  const ranked = rows.slice().sort((a, b) => Number(b.totalProfit || 0) - Number(a.totalProfit || 0));
+  const best = ranked[0];
+  const worst = rows.slice().sort((a, b) => Number(a.totalProfit || 0) - Number(b.totalProfit || 0))[0];
+  const signal = data.signalSummary || {};
+  const signalScore = Number(signal.score || 0);
+  const technicalScore = Number(signal.technicalScore || 0);
+  const newsScore = Number(signal.newsScore ?? 50);
+  const newsTone = signal.newsTone || "중립";
+  const headline = signal.headline ? compactText(signal.headline, 58) : "최근 뉴스 신호는 중립입니다.";
+  const symbolProfit = best
+    ? `${best.symbol} ${formatSignedMoney(best.totalProfit)}`
+    : "종목 수익 대기";
+  const symbolDetail = best && worst && best.symbol !== worst.symbol
+    ? `최저 ${worst.symbol} ${formatSignedMoney(worst.totalProfit)}`
+    : best
+      ? `평가 ${formatMoney(best.value)}`
+      : "자동 연습 후 표시";
   elements.portfolioBrief.innerHTML = `
     <div class="portfolio-tile hero ${classFor(totalProfit)}">
-      <span>총 손익</span>
+      <span>총 수익</span>
       <strong>${formatSignedMoney(totalProfit)}</strong>
-      <small>${formatSignedPct(totalProfitPct)}</small>
+      <small>${formatSignedPct(totalProfitPct)} · 평가 ${formatMoney(equity)}</small>
     </div>
-    <div class="portfolio-tile">
-      <span>현재 평가액</span>
-      <strong>${formatMoney(equity)}</strong>
-      <small>시작 ${formatMoney(initialCapital)}</small>
+    <div class="portfolio-tile ${best ? classFor(best.totalProfit) : ""}">
+      <span>종목별 수익</span>
+      <strong>${escapeHtml(symbolProfit)}</strong>
+      <small>${escapeHtml(symbolDetail)}</small>
     </div>
-    <div class="portfolio-tile">
-      <span>지금 산 것</span>
-      <strong>${escapeHtml(holdingText)}</strong>
-      <small>투입 ${formatMoney(investedValue)}</small>
+    <div class="portfolio-tile ${classFor(signalScore - 50)}">
+      <span>기술·통계 신호</span>
+      <strong>${escapeHtml(signal.label || "신호 대기")}</strong>
+      <small>종합 ${formatNumber(signalScore, 1)} · 기술 ${formatNumber(technicalScore, 1)}</small>
     </div>
-    <div class="portfolio-tile">
-      <span>남은 현금</span>
-      <strong>${formatMoney(cash)}</strong>
-      <small>새 주문 여력</small>
+    <div class="portfolio-tile ${classFor(newsScore - 50)}">
+      <span>뉴스 반영</span>
+      <strong>${escapeHtml(newsTone)} ${formatNumber(newsScore, 0)}</strong>
+      <small>${escapeHtml(headline)}</small>
     </div>
   `;
 }
@@ -865,37 +892,19 @@ function renderHoldingsPanel(performanceRows) {
       <strong>종목별 손익</strong>
       <span>${rows.length}개 종목</span>
     </div>
-    <div class="simple-table-wrap">
-      <table class="simple-table">
-        <thead>
-          <tr>
-            <th>종목</th>
-            <th>보유 수량</th>
-            <th>평가금액</th>
-            <th>마지막 매수</th>
-            <th>마지막 매도</th>
-            <th>실현</th>
-            <th>미실현</th>
-            <th>합계</th>
-          </tr>
-        </thead>
-        <tbody>
-          ${rows
-            .map((row) => `
-              <tr class="selectable-row ${row.symbol === selected ? "selected" : ""}" data-symbol="${escapeHtml(row.symbol)}" title="이 종목 차트 보기">
-                <td><span class="symbol-cell">${logoImage(row.image, row.symbol)}${escapeHtml(row.symbol)}</span></td>
-                <td>${formatNumber(row.quantity, 6)}</td>
-                <td>${formatMoney(row.value)}</td>
-                <td>${row.lastBuyAt ? formatTime(row.lastBuyAt) : "-"}</td>
-                <td>${row.lastSellAt ? formatTime(row.lastSellAt) : "-"}</td>
-                <td class="${classFor(row.realizedProfit)}">${formatSignedMoney(row.realizedProfit)}</td>
-                <td class="${classFor(row.unrealizedProfit)}">${formatSignedMoney(row.unrealizedProfit)}</td>
-                <td class="${classFor(row.totalProfit)}"><strong>${formatSignedMoney(row.totalProfit)} · ${formatSignedPct(row.totalProfitPct)}</strong></td>
-              </tr>
-            `)
-            .join("")}
-        </tbody>
-      </table>
+    <div class="holding-grid">
+      ${rows
+        .map((row) => `
+          <button class="holding-card ${row.symbol === selected ? "selected" : ""}" data-symbol="${escapeHtml(row.symbol)}" type="button" title="이 종목 차트 보기">
+            <span class="holding-symbol">${logoImage(row.image, row.symbol)}<span><strong>${escapeHtml(row.symbol)}</strong><span>평가 ${formatMoney(row.value)}</span></span></span>
+            <span class="holding-values">
+              <strong class="${classFor(row.totalProfit)}">${formatSignedMoney(row.totalProfit)}</strong>
+              <span>${formatSignedPct(row.totalProfitPct)}</span>
+              <span>실현 ${formatSignedMoney(row.realizedProfit)} · 미실현 ${formatSignedMoney(row.unrealizedProfit)}</span>
+            </span>
+          </button>
+        `)
+        .join("")}
     </div>
   `;
 }
@@ -967,7 +976,7 @@ function renderAutoAssets(data) {
       ${logoImage(item.image, item.symbol, item.symbol)}
       <div>
         <strong>${escapeHtml(item.symbol)}</strong>
-        <span>관심 점수 ${formatNumber(item.score, 1)} · 살 비율 ${formatPct(item.targetWeight)}</span>
+        <span>점수 ${formatNumber(item.score, 1)} · 기술 ${formatNumber(item.technicalScore || item.score, 1)} · 뉴스 ${escapeHtml(item.newsTone || "중립")}</span>
       </div>
     `;
     fragment.append(card);
@@ -1331,6 +1340,11 @@ function renderBacktest(result) {
     ["사고판 총액", formatMoney(metrics.turnover)],
     ["돈 지키기 장치", result.riskReason || "정상"],
   ];
+  const validation = result.validation || null;
+  if (validation) {
+    rows.push(["검증 점수", `${formatInteger(validation.score)}/100`, Number(validation.score || 0) - 70]);
+    rows.push(["실거래 판정", validation.readyForLive ? "검토 가능" : "보류", validation.readyForLive ? 1 : -1]);
+  }
   renderResultOverview(result);
   renderResultInfographics(result);
   elements.metrics.innerHTML = "";
@@ -1408,6 +1422,33 @@ function renderResultInfographics(result = null) {
 }
 
 function renderResultGuide(result) {
+  const validation = result.validation || null;
+  if (validation) {
+    const failedChecks = (validation.checks || [])
+      .filter((check) => !check.passed)
+      .slice(0, 5);
+    const recommendations = (validation.recommendations || []).slice(0, 3);
+    const details = failedChecks
+      .map((check) => `
+        <span class="validation-chip">
+          <b>${escapeHtml(check.label)}</b>
+          <small>${escapeHtml(check.severity)} · ${escapeHtml(check.value ?? "-")} / ${escapeHtml(check.threshold ?? "-")}</small>
+        </span>
+      `)
+      .join("");
+    const notes = recommendations.map((item) => `<span>${escapeHtml(item)}</span>`).join("");
+    const tone = validation.readyForLive ? "good" : "warn";
+    const title = validation.readyForLive ? "최소 검증 조건 통과" : "실거래 보류";
+    elements.resultGuide.innerHTML = `
+      <div class="guide-card ${tone}">
+        <strong>${title} · ${formatInteger(validation.score)}/100</strong>
+        <span>${escapeHtml(validation.verdict || "")}</span>
+        ${details ? `<div class="validation-grid">${details}</div>` : ""}
+        ${notes ? `<div class="validation-notes">${notes}</div>` : ""}
+      </div>
+    `;
+    return;
+  }
   const metrics = result.metrics || {};
   const totalReturn = Number(metrics.total_return || 0);
   const maxDrop = Number(metrics.max_drawdown || 0);
@@ -1913,6 +1954,11 @@ function escapeHtml(value) {
   return div.innerHTML;
 }
 
+function compactText(value, maxLength = 72) {
+  const text = String(value || "").replace(/\s+/g, " ").trim();
+  return text.length > maxLength ? `${text.slice(0, maxLength - 1)}…` : text;
+}
+
 function scheduleChartRedraw() {
   if (chartResizeFrame) cancelAnimationFrame(chartResizeFrame);
   chartResizeFrame = requestAnimationFrame(() => {
@@ -1931,22 +1977,41 @@ window.addEventListener("orientationchange", () => {
   scheduleChartRedraw();
 }, { passive: true });
 
-init().catch((error) => {
+function startRealtimeLoops() {
+  scheduleAutoStatusRefresh(800);
+  clearInterval(liveClockTimer);
+  liveClockTimer = setInterval(() => {
+    if (document.visibilityState === "visible" && app.activeTab === "auto" && app.trend) {
+      drawPositionChart(app.trend);
+    }
+  }, 1000);
+}
+
+function scheduleAutoStatusRefresh(delayMs = autoStatusRefreshDelay()) {
+  clearTimeout(autoRefreshTimer);
+  autoRefreshTimer = setTimeout(async () => {
+    if (document.visibilityState === "visible" && app.activeTab === "auto") {
+      await loadAutoStatus(false);
+    }
+    scheduleAutoStatusRefresh();
+  }, delayMs);
+}
+
+function autoStatusRefreshDelay() {
+  const intervalSeconds = Number(app.autoStatus?.config?.intervalSeconds || 5);
+  return clamp(intervalSeconds * 1000, 2000, 8000);
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") {
+    scheduleAutoStatusRefresh(200);
+  }
+});
+
+init().then(startRealtimeLoops).catch((error) => {
   const message = friendlyErrorMessage(error);
   showToast(message, true);
   setStatus(`시작 문제: ${message}`);
   renderErrorGuide(message);
   console.error(error);
 });
-
-setInterval(() => {
-  if (document.visibilityState === "visible" && app.activeTab === "auto") {
-    loadAutoStatus(false);
-  }
-}, 5000);
-
-setInterval(() => {
-  if (document.visibilityState === "visible" && app.activeTab === "auto") {
-    loadAutoStatus(false);
-  }
-}, 15000);

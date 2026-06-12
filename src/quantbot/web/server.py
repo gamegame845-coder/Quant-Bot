@@ -29,6 +29,7 @@ from quantbot.monitoring import build_health_report, serialize_health
 from quantbot.reporting import write_result
 from quantbot.risk import RiskConfig, RiskManager
 from quantbot.strategies import STRATEGIES, create_strategy
+from quantbot.validation import build_validation_report
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 AUTO_SESSIONS: dict[str, PaperAutoTrader] = {}
@@ -834,10 +835,13 @@ def list_reports(project_root: Path) -> list[dict]:
         return []
     reports = []
     for path in sorted(report_dir.glob("*.json"), key=lambda item: item.stat().st_mtime, reverse=True):
+        if path.name.endswith(".validation.json"):
+            continue
         try:
             payload = json.loads(path.read_text(encoding="utf-8"))
         except json.JSONDecodeError:
             continue
+        validation = payload.get("validation", {})
         reports.append(
             {
                 "name": path.name,
@@ -846,6 +850,9 @@ def list_reports(project_root: Path) -> list[dict]:
                 "final_equity": payload.get("final_equity", 0),
                 "total_return": payload.get("metrics", {}).get("total_return", 0),
                 "max_drawdown": payload.get("metrics", {}).get("max_drawdown", 0),
+                "validation_score": validation.get("score"),
+                "ready_for_live": validation.get("readyForLive"),
+                "validation_verdict": validation.get("verdict", ""),
             }
         )
     return reports[:20]
@@ -863,13 +870,15 @@ def read_report(project_root: Path, name: str) -> dict:
 
 def run_dashboard_backtest(payload: dict, project_root: Path) -> dict:
     config = payload_to_config(payload, project_root)
-    result = execute_backtest(config)
+    bars = fetch_market_bars(config)
+    result = execute_backtest_with_bars(config, bars)
+    validation = build_validation_report(config, bars, result)
     timestamp = datetime.now(tz=UTC).strftime("%Y%m%d_%H%M%S")
     safe_strategy = result.strategy_name.replace("/", "_").replace("\\", "_")
     output_prefix = project_root / "reports" / f"dashboard_{safe_strategy}_{timestamp}"
-    paths = write_result(result, output_prefix)
+    paths = write_result(result, output_prefix, validation)
     return {
-        "result": serialize_result(result),
+        "result": serialize_result(result, validation),
         "reports": {key: str(path.relative_to(project_root)).replace("\\", "/") for key, path in paths.items()},
         "availableReports": list_reports(project_root),
     }
@@ -1097,8 +1106,8 @@ def empty_compare_response(message: str) -> dict:
     }
 
 
-def serialize_result(result: BacktestResult) -> dict:
-    return {
+def serialize_result(result: BacktestResult, validation: dict | None = None) -> dict:
+    payload = {
         "strategy": result.strategy_name,
         "initialCapital": result.initial_capital,
         "finalEquity": result.final_equity,
@@ -1129,6 +1138,9 @@ def serialize_result(result: BacktestResult) -> dict:
         ],
         "tradeCount": len(result.trades),
     }
+    if validation is not None:
+        payload["validation"] = validation
+    return payload
 
 
 def serialize_compare_result(result: BacktestResult) -> dict:

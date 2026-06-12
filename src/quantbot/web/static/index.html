@@ -355,7 +355,7 @@
             <strong>대기 중</strong>
             <small>실제 돈 없이 연습 기록만 남깁니다.</small>
           </div>
-          <label>몇 초마다 확인<input id="autoIntervalInput" type="number" min="5" step="5" value="30"></label>
+          <label>몇 초마다 확인<input id="autoIntervalInput" type="number" min="2" step="1" value="5"></label>
           <label>한 번에 고를 종목 수<input id="autoTopKInput" type="number" min="1" step="1" value="1"></label>
           <div class="auto-actions">
             <button class="secondary" id="autoStartBtn" type="button">자동 연습 시작</button>
@@ -451,6 +451,7 @@
                 <th>마지막 돈</th>
                 <th>번 돈 비율</th>
                 <th>가장 많이 빠진 때</th>
+                <th>검증</th>
               </tr>
             </thead>
             <tbody id="reportsBody"></tbody>

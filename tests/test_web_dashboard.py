@@ -48,7 +48,10 @@ class WebDashboardTests(unittest.TestCase):
         response = run_dashboard_backtest(payload, root)
         self.assertIn("result", response)
         self.assertGreater(response["result"]["finalEquity"], 0)
+        self.assertIn("validation", response["result"])
+        self.assertIn("validation_json", response["reports"])
         self.assertTrue((root / response["reports"]["json"]).exists())
+        self.assertTrue((root / response["reports"]["validation_json"]).exists())
 
     def test_dashboard_paper_plan_is_dry_by_default(self):
         payload = {

@@ -5,6 +5,7 @@ from pathlib import Path
 
 from quantbot.auto_trader import (
     AutoTradeConfig,
+    NewsSignal,
     PaperAutoTrader,
     asset_image_path,
     group_bars,
@@ -23,6 +24,19 @@ class AutoTraderTests(unittest.TestCase):
         self.assertEqual(len(candidates), 3)
         self.assertGreaterEqual(candidates[0].score, candidates[-1].score)
         self.assertGreater(candidates[0].price, 0)
+        self.assertGreater(candidates[0].technical_score, 0)
+        self.assertIn(candidates[0].news_tone, {"긍정", "중립", "부정"})
+
+    def test_news_signal_affects_candidate_score(self):
+        bars = SyntheticDataSource(rows=120).fetch(["BTC/USDT"])
+        grouped = group_bars(bars)
+        neutral = score_candidates(grouped)[0]
+        positive = score_candidates(
+            grouped,
+            {"BTC/USDT": NewsSignal(symbol="BTC/USDT", score=90, tone="긍정", headlines=["Bitcoin rally"])},
+        )[0]
+        self.assertGreater(positive.score, neutral.score)
+        self.assertEqual(positive.news_tone, "긍정")
 
     def test_synthetic_data_ends_near_today_by_default(self):
         bars = SyntheticDataSource(rows=5).fetch(["BTC/USDT"])
@@ -50,7 +64,10 @@ class AutoTraderTests(unittest.TestCase):
         self.assertEqual(status["cycleCount"], 1)
         self.assertIn("totalProfit", status)
         self.assertIn("symbolPerformance", status)
+        self.assertIn("signalSummary", status)
         self.assertGreaterEqual(len(status["symbolPerformance"]), 1)
+        self.assertIn("technicalScore", status["candidates"][0])
+        self.assertIn("newsScore", status["candidates"][0])
         self.assertIn("nextRunAt", status)
         self.assertIn("symbols", status["cycles"][-1])
         self.assertEqual({item["symbol"] for item in status["cycles"][-1]["symbols"]}, {status["config"]["symbols"][0]})

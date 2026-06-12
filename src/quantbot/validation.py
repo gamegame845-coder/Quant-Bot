@@ -1,0 +1,465 @@
+from __future__ import annotations
+
+from collections import defaultdict
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime
+
+from quantbot.backtester import BacktestResult, Backtester
+from quantbot.config import BacktestConfig
+from quantbot.indicators import max_drawdown
+from quantbot.models import Bar, PortfolioSnapshot
+from quantbot.risk import RiskManager
+from quantbot.strategies import create_strategy
+
+
+@dataclass(frozen=True)
+class ValidationCheck:
+    key: str
+    label: str
+    passed: bool
+    severity: str
+    message: str
+    value: float | int | str | bool | None = None
+    threshold: float | int | str | bool | None = None
+
+    def to_payload(self) -> dict:
+        return {
+            "key": self.key,
+            "label": self.label,
+            "passed": self.passed,
+            "severity": self.severity,
+            "message": self.message,
+            "value": self.value,
+            "threshold": self.threshold,
+        }
+
+
+def build_validation_report(config: BacktestConfig, bars: list[Bar], result: BacktestResult) -> dict:
+    timestamps = sorted({bar.timestamp for bar in bars})
+    data_points = len(timestamps)
+    drawdown_limit = max(0.01, float(config.risk.max_drawdown_pct))
+    holdout = _holdout_validation(config, bars, timestamps)
+    walk_forward = _walk_forward_validation(config, bars, timestamps)
+    stress = _stress_validation(config, bars, result)
+    regimes = _regime_returns(bars, result.equity_curve)
+    monthly_returns = _monthly_returns(result.equity_curve)
+    checks = _build_checks(
+        config=config,
+        result=result,
+        data_points=data_points,
+        holdout=holdout,
+        walk_forward=walk_forward,
+        stress=stress,
+        regimes=regimes,
+        monthly_returns=monthly_returns,
+        drawdown_limit=drawdown_limit,
+    )
+    score = _validation_score(checks)
+    ready_for_live = all(check.passed for check in checks if check.severity == "blocker")
+    recommendations = _recommendations(checks)
+    verdict = _verdict(ready_for_live, score, checks)
+
+    return {
+        "generatedAt": datetime.now(tz=UTC).isoformat(),
+        "readyForLive": ready_for_live,
+        "score": score,
+        "verdict": verdict,
+        "checks": [check.to_payload() for check in checks],
+        "holdout": holdout,
+        "walkForward": walk_forward,
+        "stress": stress,
+        "regimes": regimes,
+        "monthlyReturns": monthly_returns,
+        "recommendations": recommendations,
+    }
+
+
+def _build_checks(
+    config: BacktestConfig,
+    result: BacktestResult,
+    data_points: int,
+    holdout: dict,
+    walk_forward: dict,
+    stress: dict,
+    regimes: dict,
+    monthly_returns: list[dict],
+    drawdown_limit: float,
+) -> list[ValidationCheck]:
+    metrics = result.metrics
+    trade_count = int(metrics.get("trade_count", len(result.trades)) or 0)
+    total_return = float(metrics.get("total_return", 0.0) or 0.0)
+    max_drop = float(metrics.get("max_drawdown", 0.0) or 0.0)
+    sharpe = float(metrics.get("sharpe", 0.0) or 0.0)
+    risk = config.risk
+    positive_months = sum(1 for row in monthly_returns if row["return"] > 0)
+    month_ratio = positive_months / len(monthly_returns) if monthly_returns else 0.0
+    regime_count = sum(1 for row in regimes.values() if row["periods"] >= 3)
+
+    holdout_metrics = holdout.get("test", {}).get("metrics", {})
+    holdout_return = float(holdout_metrics.get("total_return", 0.0) or 0.0)
+    holdout_drawdown = float(holdout_metrics.get("max_drawdown", 1.0) or 1.0)
+    walk_positive_rate = float(walk_forward.get("positiveRate", 0.0) or 0.0)
+    walk_fold_count = int(walk_forward.get("foldCount", 0) or 0)
+    stress_metrics = stress.get("metrics", {})
+    stress_return = float(stress_metrics.get("total_return", 0.0) or 0.0)
+    stress_drawdown = float(stress_metrics.get("max_drawdown", 1.0) or 1.0)
+
+    return [
+        _check(
+            "market_data_depth",
+            "시장 데이터 깊이",
+            data_points >= 120,
+            "blocker",
+            f"타임스탬프 {data_points}개 확보",
+            data_points,
+            120,
+        ),
+        _check(
+            "real_market_data",
+            "실제 데이터 사용",
+            config.source != "synthetic",
+            "blocker",
+            "synthetic 데이터는 연습용이라 실거래 근거로 사용할 수 없습니다.",
+            config.source,
+            "csv/yahoo/ccxt/auto",
+        ),
+        _check(
+            "paper_only_guard",
+            "실거래 잠금",
+            not risk.live_trading_enabled,
+            "blocker",
+            "검증 전에는 실거래 플래그가 꺼져 있어야 합니다.",
+            risk.live_trading_enabled,
+            False,
+        ),
+        _check(
+            "risk_limits",
+            "포지션 위험 한도",
+            risk.max_position_weight <= 0.25 and risk.max_gross_exposure <= 0.85 and risk.min_cash_weight >= 0.10,
+            "blocker",
+            "종목 집중도, 총 노출, 현금 비중이 보수 한도 안에 있어야 합니다.",
+            f"{risk.max_position_weight:.0%}/{risk.max_gross_exposure:.0%}/{risk.min_cash_weight:.0%}",
+            "25%/85%/10%",
+        ),
+        _check(
+            "positive_return",
+            "누적 수익",
+            total_return > 0,
+            "blocker",
+            "전체 구간에서 비용 차감 후 수익이 플러스여야 합니다.",
+            round(total_return, 6),
+            "> 0",
+        ),
+        _check(
+            "drawdown_limit",
+            "최대 낙폭",
+            max_drop <= drawdown_limit,
+            "blocker",
+            "전략 낙폭이 설정한 최대 허용 낙폭 이하여야 합니다.",
+            round(max_drop, 6),
+            round(drawdown_limit, 6),
+        ),
+        _check(
+            "risk_kill_switch",
+            "리스크 중단 미발동",
+            not result.risk_reason,
+            "blocker",
+            "백테스트 중 손실 제한 장치가 발동하지 않아야 합니다.",
+            result.risk_reason or "ok",
+            "ok",
+        ),
+        _check(
+            "holdout_return",
+            "홀드아웃 수익",
+            bool(holdout.get("available")) and holdout_return > 0,
+            "blocker",
+            "뒤쪽 미사용 구간에서도 수익이 플러스여야 합니다.",
+            round(holdout_return, 6),
+            "> 0",
+        ),
+        _check(
+            "holdout_drawdown",
+            "홀드아웃 낙폭",
+            bool(holdout.get("available")) and holdout_drawdown <= drawdown_limit * 1.15,
+            "blocker",
+            "뒤쪽 미사용 구간의 낙폭이 위험 한도를 크게 넘으면 안 됩니다.",
+            round(holdout_drawdown, 6),
+            round(drawdown_limit * 1.15, 6),
+        ),
+        _check(
+            "stress_costs",
+            "거래비용 스트레스",
+            bool(stress.get("available")) and stress_return >= -0.03 and stress_drawdown <= drawdown_limit * 1.35,
+            "blocker",
+            "수수료와 슬리피지가 2배여도 손실과 낙폭이 통제되어야 합니다.",
+            f"{stress_return:.2%}/{stress_drawdown:.2%}",
+            f">= -3.00%/{drawdown_limit * 1.35:.2%}",
+        ),
+        _check(
+            "walk_forward",
+            "워크포워드 일관성",
+            walk_fold_count >= 2 and walk_positive_rate >= 0.50,
+            "blocker",
+            "구간을 굴려가며 본 테스트 중 절반 이상이 플러스여야 합니다.",
+            f"{walk_positive_rate:.0%} ({walk_fold_count} folds)",
+            ">= 50%",
+        ),
+        _check(
+            "sharpe_floor",
+            "변동성 대비 수익",
+            sharpe >= 0.50,
+            "warning",
+            "샤프 비율이 낮으면 수익 경로가 불안정할 수 있습니다.",
+            round(sharpe, 4),
+            0.50,
+        ),
+        _check(
+            "trade_sample",
+            "거래 표본",
+            5 <= trade_count <= 500,
+            "warning",
+            "거래가 너무 적으면 우연일 수 있고, 너무 많으면 비용에 약합니다.",
+            trade_count,
+            "5-500",
+        ),
+        _check(
+            "monthly_consistency",
+            "월별 일관성",
+            not monthly_returns or month_ratio >= 0.45,
+            "warning",
+            "월별 플러스 비중이 너무 낮으면 장기간 버티기 어렵습니다.",
+            round(month_ratio, 4),
+            0.45,
+        ),
+        _check(
+            "regime_coverage",
+            "장세 커버리지",
+            regime_count >= 2,
+            "warning",
+            "상승/하락/횡보 중 최소 두 장세에서 관측치가 필요합니다.",
+            regime_count,
+            2,
+        ),
+    ]
+
+
+def _check(
+    key: str,
+    label: str,
+    passed: bool,
+    severity: str,
+    message: str,
+    value: float | int | str | bool | None,
+    threshold: float | int | str | bool | None,
+) -> ValidationCheck:
+    return ValidationCheck(
+        key=key,
+        label=label,
+        passed=bool(passed),
+        severity=severity,
+        message=message,
+        value=value,
+        threshold=threshold,
+    )
+
+
+def _validation_score(checks: list[ValidationCheck]) -> int:
+    weights = {"blocker": 3.0, "warning": 1.0, "info": 0.5}
+    total = sum(weights.get(check.severity, 1.0) for check in checks)
+    if total <= 0:
+        return 0
+    passed = sum(weights.get(check.severity, 1.0) for check in checks if check.passed)
+    return int(round((passed / total) * 100))
+
+
+def _recommendations(checks: list[ValidationCheck]) -> list[str]:
+    failed = [check for check in checks if not check.passed]
+    if not failed:
+        return ["모든 최소 검증 조건을 통과했습니다. 그래도 소액 모의 운용과 운영 로그 확인을 먼저 유지하세요."]
+    return [f"{check.label}: {check.message}" for check in failed[:6]]
+
+
+def _verdict(ready_for_live: bool, score: int, checks: list[ValidationCheck]) -> str:
+    blockers = sum(1 for check in checks if check.severity == "blocker" and not check.passed)
+    if ready_for_live:
+        return f"실거래 전환 검토 가능: 최소 검증 조건을 통과했습니다. 검증 점수 {score}점."
+    return f"실거래 보류: 차단 조건 {blockers}개가 남아 있습니다. 검증 점수 {score}점."
+
+
+def _holdout_validation(config: BacktestConfig, bars: list[Bar], timestamps: list[datetime]) -> dict:
+    if len(timestamps) < 80:
+        return {"available": False, "reason": "홀드아웃 검증에는 최소 80개 이상 시점이 필요합니다."}
+    split = max(40, int(len(timestamps) * 0.70))
+    if split >= len(timestamps) - 10:
+        split = len(timestamps) - 10
+    train_times = set(timestamps[:split])
+    test_times = set(timestamps[split:])
+    train = _run_segment(config, _filter_bars(bars, train_times))
+    test = _run_segment(config, _filter_bars(bars, test_times))
+    return {
+        "available": True,
+        "splitRatio": 0.70,
+        "train": _segment_payload(train, timestamps[:split]),
+        "test": _segment_payload(test, timestamps[split:]),
+    }
+
+
+def _walk_forward_validation(config: BacktestConfig, bars: list[Bar], timestamps: list[datetime]) -> dict:
+    if len(timestamps) < 120:
+        return {
+            "available": False,
+            "foldCount": 0,
+            "positiveRate": 0.0,
+            "reason": "워크포워드 검증에는 최소 120개 이상 시점이 필요합니다.",
+        }
+    train_size = max(60, int(len(timestamps) * 0.45))
+    test_size = max(20, int(len(timestamps) * 0.15))
+    folds = []
+    start = train_size
+    while start + test_size <= len(timestamps) and len(folds) < 5:
+        train_window = timestamps[start - train_size : start]
+        test_window = timestamps[start : start + test_size]
+        segment = _run_segment(config, _filter_bars(bars, set(test_window)))
+        metrics = segment.metrics
+        folds.append(
+            {
+                "trainStart": train_window[0].isoformat(),
+                "trainEnd": train_window[-1].isoformat(),
+                "testStart": test_window[0].isoformat(),
+                "testEnd": test_window[-1].isoformat(),
+                "totalReturn": metrics.get("total_return", 0.0),
+                "maxDrawdown": metrics.get("max_drawdown", 0.0),
+                "sharpe": metrics.get("sharpe", 0.0),
+                "tradeCount": int(metrics.get("trade_count", len(segment.trades)) or 0),
+            }
+        )
+        start += test_size
+    positive = sum(1 for fold in folds if fold["totalReturn"] > 0)
+    return {
+        "available": bool(folds),
+        "foldCount": len(folds),
+        "positiveFolds": positive,
+        "positiveRate": positive / len(folds) if folds else 0.0,
+        "folds": folds,
+    }
+
+
+def _stress_validation(config: BacktestConfig, bars: list[Bar], result: BacktestResult) -> dict:
+    if not bars:
+        return {"available": False, "reason": "스트레스 테스트할 가격 데이터가 없습니다."}
+    stressed_config = replace(
+        config,
+        fee_bps=max(config.fee_bps * 2.0, config.fee_bps + 1.0),
+        slippage_bps=max(config.slippage_bps * 2.0, config.slippage_bps + 1.0),
+    )
+    stressed = _run_segment(stressed_config, bars)
+    base_return = float(result.metrics.get("total_return", 0.0) or 0.0)
+    stress_return = float(stressed.metrics.get("total_return", 0.0) or 0.0)
+    return {
+        "available": True,
+        "feeBps": stressed_config.fee_bps,
+        "slippageBps": stressed_config.slippage_bps,
+        "returnDrag": base_return - stress_return,
+        "metrics": _compact_metrics(stressed.metrics),
+    }
+
+
+def _run_segment(config: BacktestConfig, bars: list[Bar]) -> BacktestResult:
+    strategy = _strategy_for_config(config)
+    backtester = Backtester(
+        initial_capital=config.initial_capital,
+        fee_bps=config.fee_bps,
+        slippage_bps=config.slippage_bps,
+        risk_manager=RiskManager(config.risk),
+    )
+    return backtester.run(bars, strategy)
+
+
+def _strategy_for_config(config: BacktestConfig):
+    params = dict(config.strategy_params)
+    if config.strategy == "pairs_trading":
+        if len(config.symbols) < 2:
+            raise ValueError("pairs_trading validation requires at least two symbols")
+        params.setdefault("base_symbol", config.symbols[0])
+        params.setdefault("quote_symbol", config.symbols[1])
+    return create_strategy(config.strategy, **params)
+
+
+def _filter_bars(bars: list[Bar], times: set[datetime]) -> list[Bar]:
+    return [bar for bar in bars if bar.timestamp in times]
+
+
+def _segment_payload(result: BacktestResult, timestamps: list[datetime]) -> dict:
+    return {
+        "start": timestamps[0].isoformat() if timestamps else "",
+        "end": timestamps[-1].isoformat() if timestamps else "",
+        "metrics": _compact_metrics(result.metrics),
+        "finalEquity": result.final_equity,
+        "tradeCount": len(result.trades),
+    }
+
+
+def _compact_metrics(metrics: dict[str, float]) -> dict:
+    keys = ["total_return", "annualized_return", "sharpe", "sortino", "calmar", "max_drawdown", "trade_count", "fees_paid", "turnover"]
+    return {key: metrics.get(key, 0.0) for key in keys}
+
+
+def _regime_returns(bars: list[Bar], equity_curve: list[PortfolioSnapshot]) -> dict:
+    index = _market_index_by_time(bars)
+    if len(index) < 30 or not equity_curve:
+        return {}
+    labels = _regime_labels(index)
+    by_label: dict[str, list[float]] = defaultdict(list)
+    for snapshot in equity_curve:
+        label = labels.get(snapshot.timestamp)
+        if label:
+            by_label[label].append(snapshot.equity)
+    out = {}
+    for label in ("bull", "sideways", "bear"):
+        values = by_label.get(label, [])
+        out[label] = {
+            "periods": len(values),
+            "return": (values[-1] / values[0] - 1.0) if len(values) >= 2 and values[0] else 0.0,
+            "maxDrawdown": max_drawdown(values) if values else 0.0,
+        }
+    return out
+
+
+def _market_index_by_time(bars: list[Bar]) -> list[tuple[datetime, float]]:
+    grouped: dict[datetime, list[float]] = defaultdict(list)
+    for bar in bars:
+        grouped[bar.timestamp].append(bar.close)
+    return [(timestamp, sum(values) / len(values)) for timestamp, values in sorted(grouped.items()) if values]
+
+
+def _regime_labels(index: list[tuple[datetime, float]]) -> dict[datetime, str]:
+    lookback = max(10, min(30, len(index) // 5))
+    labels = {}
+    for idx, (timestamp, value) in enumerate(index):
+        if idx < lookback:
+            labels[timestamp] = "sideways"
+            continue
+        base = index[idx - lookback][1]
+        change = (value / base - 1.0) if base else 0.0
+        if change > 0.02:
+            label = "bull"
+        elif change < -0.02:
+            label = "bear"
+        else:
+            label = "sideways"
+        labels[timestamp] = label
+    return labels
+
+
+def _monthly_returns(equity_curve: list[PortfolioSnapshot]) -> list[dict]:
+    grouped: dict[str, list[float]] = defaultdict(list)
+    for snapshot in equity_curve:
+        grouped[snapshot.timestamp.strftime("%Y-%m")].append(snapshot.equity)
+    rows = []
+    for month, values in sorted(grouped.items()):
+        if len(values) < 2 or values[0] == 0:
+            month_return = 0.0
+        else:
+            month_return = values[-1] / values[0] - 1.0
+        rows.append({"month": month, "return": month_return})
+    return rows

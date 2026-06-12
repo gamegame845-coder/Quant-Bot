@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import csv
+from html import escape
 import json
 from pathlib import Path
 
 from quantbot.backtester import BacktestResult
 
 
-def write_result(result: BacktestResult, output_prefix: str | Path) -> dict[str, Path]:
+def write_result(result: BacktestResult, output_prefix: str | Path, validation: dict | None = None) -> dict[str, Path]:
     prefix = Path(output_prefix)
     prefix.parent.mkdir(parents=True, exist_ok=True)
     paths = {
@@ -15,13 +16,19 @@ def write_result(result: BacktestResult, output_prefix: str | Path) -> dict[str,
         "csv": prefix.with_suffix(".csv"),
         "html": prefix.with_suffix(".html"),
     }
-    write_json(result, paths["json"])
+    if validation:
+        paths["validation_json"] = prefix.with_suffix(".validation.json")
+        paths["validation_csv"] = prefix.with_suffix(".validation.csv")
+    write_json(result, paths["json"], validation)
     write_equity_csv(result, paths["csv"])
-    write_html(result, paths["html"])
+    write_html(result, paths["html"], validation)
+    if validation:
+        write_validation_json(validation, paths["validation_json"])
+        write_validation_csv(validation, paths["validation_csv"])
     return paths
 
 
-def write_json(result: BacktestResult, path: str | Path) -> None:
+def write_json(result: BacktestResult, path: str | Path, validation: dict | None = None) -> None:
     payload = {
         "strategy": result.strategy_name,
         "initial_capital": result.initial_capital,
@@ -30,6 +37,8 @@ def write_json(result: BacktestResult, path: str | Path) -> None:
         "risk_reason": result.risk_reason,
         "trade_count": len(result.trades),
     }
+    if validation:
+        payload["validation"] = validation
     Path(path).write_text(json.dumps(payload, indent=2), encoding="utf-8")
 
 
@@ -52,12 +61,38 @@ def write_equity_csv(result: BacktestResult, path: str | Path) -> None:
             )
 
 
-def write_html(result: BacktestResult, path: str | Path) -> None:
+def write_validation_json(validation: dict, path: str | Path) -> None:
+    Path(path).write_text(json.dumps(validation, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
+def write_validation_csv(validation: dict, path: str | Path) -> None:
+    with Path(path).open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(
+            handle,
+            fieldnames=["key", "label", "passed", "severity", "value", "threshold", "message"],
+        )
+        writer.writeheader()
+        for check in validation.get("checks", []):
+            writer.writerow(
+                {
+                    "key": check.get("key", ""),
+                    "label": check.get("label", ""),
+                    "passed": check.get("passed", False),
+                    "severity": check.get("severity", ""),
+                    "value": check.get("value", ""),
+                    "threshold": check.get("threshold", ""),
+                    "message": check.get("message", ""),
+                }
+            )
+
+
+def write_html(result: BacktestResult, path: str | Path, validation: dict | None = None) -> None:
     rows = "\n".join(
         f"<tr><td>{key}</td><td>{value:.6f}</td></tr>"
         for key, value in sorted(result.metrics.items())
     )
     equity_points = ",".join(f"{snapshot.equity:.2f}" for snapshot in result.equity_curve)
+    validation_section = render_validation_html(validation)
     html = f"""<!doctype html>
 <html lang="ko">
 <head>
@@ -67,7 +102,11 @@ def write_html(result: BacktestResult, path: str | Path) -> None:
     body {{ font-family: Arial, sans-serif; margin: 32px; color: #17202a; }}
     table {{ border-collapse: collapse; min-width: 360px; }}
     td, th {{ border: 1px solid #d6dbdf; padding: 8px 10px; }}
+    th {{ background: #f7f9fb; text-align: left; }}
     .curve {{ width: 100%; height: 160px; background: #f4f6f7; margin: 16px 0; padding: 12px; box-sizing: border-box; }}
+    .ok {{ color: #13795b; font-weight: 700; }}
+    .fail {{ color: #b42318; font-weight: 700; }}
+    .summary {{ margin: 20px 0; padding: 14px 16px; border: 1px solid #dce7f3; background: #f8fbff; border-radius: 10px; }}
     code {{ white-space: pre-wrap; }}
   </style>
 </head>
@@ -75,9 +114,46 @@ def write_html(result: BacktestResult, path: str | Path) -> None:
   <h1>{result.strategy_name}</h1>
   <p>Initial capital: {result.initial_capital:.2f} / Final equity: {result.final_equity:.2f}</p>
   <table><tbody>{rows}</tbody></table>
+  {validation_section}
   <h2>Equity Points</h2>
   <div class="curve"><code>{equity_points}</code></div>
 </body>
 </html>
 """
     Path(path).write_text(html, encoding="utf-8")
+
+
+def render_validation_html(validation: dict | None) -> str:
+    if not validation:
+        return ""
+    status = "PASS" if validation.get("readyForLive") else "HOLD"
+    status_class = "ok" if validation.get("readyForLive") else "fail"
+    rows = []
+    for check in validation.get("checks", []):
+        passed = "통과" if check.get("passed") else "보류"
+        passed_class = "ok" if check.get("passed") else "fail"
+        rows.append(
+            "<tr>"
+            f"<td>{escape(str(check.get('label', '')))}</td>"
+            f"<td class=\"{passed_class}\">{passed}</td>"
+            f"<td>{escape(str(check.get('severity', '')))}</td>"
+            f"<td>{escape(str(check.get('value', '')))}</td>"
+            f"<td>{escape(str(check.get('threshold', '')))}</td>"
+            f"<td>{escape(str(check.get('message', '')))}</td>"
+            "</tr>"
+        )
+    recommendations = "".join(f"<li>{escape(str(item))}</li>" for item in validation.get("recommendations", []))
+    return f"""
+  <h2>Validation Layer</h2>
+  <div class="summary">
+    <p><strong class="{status_class}">{status}</strong> / Score: {int(validation.get("score", 0))}</p>
+    <p>{escape(str(validation.get("verdict", "")))}</p>
+    <ul>{recommendations}</ul>
+  </div>
+  <table>
+    <thead>
+      <tr><th>Check</th><th>Status</th><th>Severity</th><th>Value</th><th>Threshold</th><th>Message</th></tr>
+    </thead>
+    <tbody>{''.join(rows)}</tbody>
+  </table>
+"""
