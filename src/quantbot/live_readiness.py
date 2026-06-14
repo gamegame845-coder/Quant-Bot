@@ -49,6 +49,12 @@ def build_live_readiness_report(
     cycle_drawdown = _cycle_drawdown(cycles)
     cycle_returns = _cycle_returns(cycles)
     positive_cycle_rate = _positive_rate(cycle_returns)
+    recent_cycle_returns = _recent_values(cycle_returns, fraction=0.20, minimum=10)
+    recent_return = _compound_return(recent_cycle_returns)
+    recent_positive_rate = _positive_rate(recent_cycle_returns)
+    paper_expectancy = _mean_return(cycle_returns)
+    paper_profit_factor = _profit_factor(cycle_returns)
+    paper_return_to_drawdown = total_profit_pct / max(cycle_drawdown, 0.001)
     edge_threshold = max(0.01, cycle_drawdown * 0.75)
     selected = [candidate for candidate in candidates if float(getattr(candidate, "target_weight", 0.0) or 0.0) > 0]
     leader = candidates[0] if candidates else None
@@ -133,6 +139,24 @@ def build_live_readiness_report(
             "실거래 전에는 최소 100회 이상 자동 점검에서 낙폭 대비 충분한 순수익과 일관성이 확인되어야 합니다.",
             f"{total_profit_pct:.2%}/{positive_cycle_rate:.0%}",
             f">= {edge_threshold:.2%}/48%",
+        ),
+        _check(
+            "paper_recent_edge",
+            "Recent paper edge",
+            len(cycle_returns) >= 100 and recent_return > 0.0 and recent_positive_rate >= 0.45,
+            "blocker",
+            "The latest paper-trading window must still be positive, so stale historical gains cannot approve live trading.",
+            f"{recent_return:.2%}/{recent_positive_rate:.0%}",
+            "> 0%/45%",
+        ),
+        _check(
+            "paper_expectancy",
+            "Paper expectancy",
+            len(cycle_returns) >= 100 and paper_expectancy > 0.0 and paper_profit_factor >= 1.10,
+            "blocker",
+            "Paper cycle returns must show positive expectancy and a profit factor above trading costs.",
+            f"{paper_expectancy:.4%}/{paper_profit_factor:.2f}",
+            "> 0%/1.10",
         ),
         _check(
             "paper_drawdown",
@@ -225,6 +249,11 @@ def build_live_readiness_report(
             "paperMaxDrawdown": cycle_drawdown,
             "paperPositiveCycleRate": positive_cycle_rate,
             "paperEdgeThreshold": edge_threshold,
+            "paperRecentReturn": recent_return,
+            "paperRecentPositiveCycleRate": recent_positive_rate,
+            "paperExpectancy": paper_expectancy,
+            "paperProfitFactor": paper_profit_factor,
+            "paperReturnToDrawdown": paper_return_to_drawdown,
         },
     }
 
@@ -293,6 +322,32 @@ def _positive_rate(values: list[float]) -> float:
     if not values:
         return 0.0
     return sum(1 for value in values if value > 0) / len(values)
+
+
+def _recent_values(values: list[float], *, fraction: float, minimum: int) -> list[float]:
+    if not values:
+        return []
+    count = max(minimum, int(len(values) * fraction))
+    return values[-min(len(values), count) :]
+
+
+def _compound_return(values: list[float]) -> float:
+    total = 1.0
+    for value in values:
+        total *= 1.0 + value
+    return total - 1.0
+
+
+def _mean_return(values: list[float]) -> float:
+    return sum(values) / len(values) if values else 0.0
+
+
+def _profit_factor(values: list[float]) -> float:
+    gains = sum(value for value in values if value > 0)
+    losses = abs(sum(value for value in values if value < 0))
+    if losses <= 0:
+        return 99.0 if gains > 0 else 0.0
+    return gains / losses
 
 
 def _is_stock_symbol(symbol: str) -> bool:

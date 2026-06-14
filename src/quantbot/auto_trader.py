@@ -951,6 +951,14 @@ def edge_allocation_score(item: CandidateScore) -> float:
     base = max(0.0, item.score - 52.0)
     if base <= 0:
         return 0.0
+    if (
+        item.alpha_score < 45.0
+        or item.consistency_score < 42.0
+        or item.tail_risk_score < 18.0
+        or item.multi_horizon_score < 45.0
+        or item.news_score < 38.0
+    ):
+        return 0.0
     alpha = clamp(item.alpha_score / 70.0, 0.25, 1.35)
     consistency = clamp(item.consistency_score / 60.0, 0.25, 1.20)
     tail = clamp(item.tail_risk_score / 55.0, 0.15, 1.15)

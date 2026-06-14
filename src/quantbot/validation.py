@@ -100,10 +100,15 @@ def _build_checks(
     month_ratio = positive_months / len(monthly_returns) if monthly_returns else 0.0
     regime_count = sum(1 for row in regimes.values() if row["periods"] >= 3)
 
-    holdout_metrics = holdout.get("test", {}).get("metrics", {})
+    holdout_test = holdout.get("test", {})
+    holdout_metrics = holdout_test.get("metrics", {})
+    holdout_benchmark = holdout_test.get("benchmark", {})
     holdout_return = float(holdout_metrics.get("total_return", 0.0) or 0.0)
     holdout_drawdown = float(holdout_metrics.get("max_drawdown", 1.0) or 1.0)
+    holdout_excess_return = float(holdout_benchmark.get("excessReturn", 0.0) or 0.0)
     walk_positive_rate = float(walk_forward.get("positiveRate", 0.0) or 0.0)
+    walk_positive_excess_rate = float(walk_forward.get("positiveExcessRate", 0.0) or 0.0)
+    walk_average_excess_return = float(walk_forward.get("averageExcessReturn", 0.0) or 0.0)
     walk_fold_count = int(walk_forward.get("foldCount", 0) or 0)
     stress_metrics = stress.get("metrics", {})
     stress_return = float(stress_metrics.get("total_return", 0.0) or 0.0)
@@ -216,6 +221,15 @@ def _build_checks(
             round(drawdown_limit * 1.15, 6),
         ),
         _check(
+            "holdout_benchmark_outperformance",
+            "Holdout benchmark edge",
+            bool(holdout_benchmark.get("available")) and holdout_excess_return >= 0.003,
+            "blocker",
+            "The unseen holdout segment must beat an equal-weight buy-and-hold benchmark after costs.",
+            round(holdout_excess_return, 6),
+            ">= +0.30%p",
+        ),
+        _check(
             "stress_costs",
             "거래비용 스트레스",
             bool(stress.get("available")) and stress_return >= -0.03 and stress_drawdown <= drawdown_limit * 1.35,
@@ -232,6 +246,15 @@ def _build_checks(
             "구간을 굴려가며 본 테스트 중 절반 이상이 플러스여야 합니다.",
             f"{walk_positive_rate:.0%} ({walk_fold_count} folds)",
             ">= 50%",
+        ),
+        _check(
+            "walk_forward_excess",
+            "Walk-forward benchmark edge",
+            walk_fold_count >= 2 and walk_positive_excess_rate >= 0.50 and walk_average_excess_return >= 0.0,
+            "blocker",
+            "At least half of walk-forward test windows must beat the benchmark, and average excess return must not be negative.",
+            f"{walk_positive_excess_rate:.0%}/{walk_average_excess_return:.2%} ({walk_fold_count} folds)",
+            ">= 50% and >= 0%",
         ),
         _check(
             "sharpe_floor",
@@ -323,13 +346,15 @@ def _holdout_validation(config: BacktestConfig, bars: list[Bar], timestamps: lis
         split = len(timestamps) - 10
     train_times = set(timestamps[:split])
     test_times = set(timestamps[split:])
-    train = _run_segment(config, _filter_bars(bars, train_times))
-    test = _run_segment(config, _filter_bars(bars, test_times))
+    train_bars = _filter_bars(bars, train_times)
+    test_bars = _filter_bars(bars, test_times)
+    train = _run_segment(config, train_bars)
+    test = _run_segment(config, test_bars)
     return {
         "available": True,
         "splitRatio": 0.70,
-        "train": _segment_payload(train, timestamps[:split]),
-        "test": _segment_payload(test, timestamps[split:]),
+        "train": _segment_payload(train, timestamps[:split], config, train_bars),
+        "test": _segment_payload(test, timestamps[split:], config, test_bars),
     }
 
 
@@ -348,8 +373,11 @@ def _walk_forward_validation(config: BacktestConfig, bars: list[Bar], timestamps
     while start + test_size <= len(timestamps) and len(folds) < 5:
         train_window = timestamps[start - train_size : start]
         test_window = timestamps[start : start + test_size]
-        segment = _run_segment(config, _filter_bars(bars, set(test_window)))
+        test_bars = _filter_bars(bars, set(test_window))
+        segment = _run_segment(config, test_bars)
         metrics = segment.metrics
+        benchmark = _benchmark_validation(config, test_bars, segment)
+        excess_return = float(benchmark.get("excessReturn", 0.0) or 0.0)
         folds.append(
             {
                 "trainStart": train_window[0].isoformat(),
@@ -360,15 +388,22 @@ def _walk_forward_validation(config: BacktestConfig, bars: list[Bar], timestamps
                 "maxDrawdown": metrics.get("max_drawdown", 0.0),
                 "sharpe": metrics.get("sharpe", 0.0),
                 "tradeCount": int(metrics.get("trade_count", len(segment.trades)) or 0),
+                "benchmark": benchmark,
+                "excessReturn": excess_return,
             }
         )
         start += test_size
     positive = sum(1 for fold in folds if fold["totalReturn"] > 0)
+    positive_excess = sum(1 for fold in folds if fold["excessReturn"] > 0)
+    average_excess = sum(fold["excessReturn"] for fold in folds) / len(folds) if folds else 0.0
     return {
         "available": bool(folds),
         "foldCount": len(folds),
         "positiveFolds": positive,
         "positiveRate": positive / len(folds) if folds else 0.0,
+        "positiveExcessFolds": positive_excess,
+        "positiveExcessRate": positive_excess / len(folds) if folds else 0.0,
+        "averageExcessReturn": average_excess,
         "folds": folds,
     }
 
@@ -460,14 +495,22 @@ def _filter_bars(bars: list[Bar], times: set[datetime]) -> list[Bar]:
     return [bar for bar in bars if bar.timestamp in times]
 
 
-def _segment_payload(result: BacktestResult, timestamps: list[datetime]) -> dict:
-    return {
+def _segment_payload(
+    result: BacktestResult,
+    timestamps: list[datetime],
+    config: BacktestConfig | None = None,
+    bars: list[Bar] | None = None,
+) -> dict:
+    payload = {
         "start": timestamps[0].isoformat() if timestamps else "",
         "end": timestamps[-1].isoformat() if timestamps else "",
         "metrics": _compact_metrics(result.metrics),
         "finalEquity": result.final_equity,
         "tradeCount": len(result.trades),
     }
+    if config is not None and bars is not None:
+        payload["benchmark"] = _benchmark_validation(config, bars, result)
+    return payload
 
 
 def _compact_metrics(metrics: dict[str, float]) -> dict:

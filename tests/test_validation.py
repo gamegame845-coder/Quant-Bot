@@ -38,11 +38,17 @@ class ValidationTests(unittest.TestCase):
         self.assertFalse(report["readyForLive"])
         self.assertFalse(checks["real_market_data"]["passed"])
         self.assertIn("benchmark_outperformance", checks)
+        self.assertIn("holdout_benchmark_outperformance", checks)
+        self.assertIn("walk_forward_excess", checks)
         self.assertTrue(report["benchmark"]["available"])
         self.assertIn("excessReturn", report["benchmark"])
         self.assertTrue(report["holdout"]["available"])
+        self.assertIn("benchmark", report["holdout"]["test"])
+        self.assertIn("excessReturn", report["holdout"]["test"]["benchmark"])
         self.assertTrue(report["stress"]["available"])
         self.assertGreaterEqual(report["walkForward"]["foldCount"], 1)
+        self.assertIn("positiveExcessRate", report["walkForward"])
+        self.assertIn("averageExcessReturn", report["walkForward"])
         self.assertGreaterEqual(len(report["recommendations"]), 1)
 
 
