@@ -47,6 +47,9 @@ def build_live_readiness_report(
     initial_capital = float(getattr(config, "initial_capital", equity) or equity or 0.0)
     total_profit_pct = (equity / initial_capital - 1.0) if initial_capital else 0.0
     cycle_drawdown = _cycle_drawdown(cycles)
+    cycle_returns = _cycle_returns(cycles)
+    positive_cycle_rate = _positive_rate(cycle_returns)
+    edge_threshold = max(0.01, cycle_drawdown * 0.75)
     selected = [candidate for candidate in candidates if float(getattr(candidate, "target_weight", 0.0) or 0.0) > 0]
     leader = candidates[0] if candidates else None
     leader_score = float(getattr(leader, "score", 0.0) or 0.0)
@@ -121,6 +124,15 @@ def build_live_readiness_report(
             "실제 돈을 넣기 전 최소 30회 이상 자동 점검과 5건 이상 모의 체결에서 비용 차감 후 플러스여야 합니다.",
             f"{len(cycles)} cycles/{len(trades)} trades/{total_profit_pct:.2%}",
             "30 cycles, 5 trades, > 0%",
+        ),
+        _check(
+            "paper_edge",
+            "페이퍼 알파 엣지",
+            len(cycles) >= 100 and total_profit_pct >= edge_threshold and positive_cycle_rate >= 0.48,
+            "blocker",
+            "실거래 전에는 최소 100회 이상 자동 점검에서 낙폭 대비 충분한 순수익과 일관성이 확인되어야 합니다.",
+            f"{total_profit_pct:.2%}/{positive_cycle_rate:.0%}",
+            f">= {edge_threshold:.2%}/48%",
         ),
         _check(
             "paper_drawdown",
@@ -211,6 +223,8 @@ def build_live_readiness_report(
             "paperTrades": len(trades),
             "paperProfitPct": total_profit_pct,
             "paperMaxDrawdown": cycle_drawdown,
+            "paperPositiveCycleRate": positive_cycle_rate,
+            "paperEdgeThreshold": edge_threshold,
         },
     }
 
@@ -260,6 +274,25 @@ def _cycle_drawdown(cycles: list[dict]) -> float:
         if peak > 0:
             worst = max(worst, 1.0 - equity / peak)
     return worst
+
+
+def _cycle_returns(cycles: list[dict]) -> list[float]:
+    equities = [
+        float(cycle.get("equity", 0.0) or 0.0)
+        for cycle in cycles
+        if float(cycle.get("equity", 0.0) or 0.0) > 0
+    ]
+    out = []
+    for previous, current in zip(equities, equities[1:], strict=False):
+        if previous > 0:
+            out.append(current / previous - 1.0)
+    return out
+
+
+def _positive_rate(values: list[float]) -> float:
+    if not values:
+        return 0.0
+    return sum(1 for value in values if value > 0) / len(values)
 
 
 def _is_stock_symbol(symbol: str) -> bool:

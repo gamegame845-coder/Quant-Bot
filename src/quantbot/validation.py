@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from quantbot.backtester import BacktestResult, Backtester
 from quantbot.config import BacktestConfig
 from quantbot.indicators import max_drawdown
+from quantbot.metrics import summarize_performance
 from quantbot.models import Bar, PortfolioSnapshot
 from quantbot.risk import RiskManager
 from quantbot.strategies import create_strategy
@@ -41,6 +42,7 @@ def build_validation_report(config: BacktestConfig, bars: list[Bar], result: Bac
     holdout = _holdout_validation(config, bars, timestamps)
     walk_forward = _walk_forward_validation(config, bars, timestamps)
     stress = _stress_validation(config, bars, result)
+    benchmark = _benchmark_validation(config, bars, result)
     regimes = _regime_returns(bars, result.equity_curve)
     monthly_returns = _monthly_returns(result.equity_curve)
     checks = _build_checks(
@@ -50,6 +52,7 @@ def build_validation_report(config: BacktestConfig, bars: list[Bar], result: Bac
         holdout=holdout,
         walk_forward=walk_forward,
         stress=stress,
+        benchmark=benchmark,
         regimes=regimes,
         monthly_returns=monthly_returns,
         drawdown_limit=drawdown_limit,
@@ -68,6 +71,7 @@ def build_validation_report(config: BacktestConfig, bars: list[Bar], result: Bac
         "holdout": holdout,
         "walkForward": walk_forward,
         "stress": stress,
+        "benchmark": benchmark,
         "regimes": regimes,
         "monthlyReturns": monthly_returns,
         "recommendations": recommendations,
@@ -81,6 +85,7 @@ def _build_checks(
     holdout: dict,
     walk_forward: dict,
     stress: dict,
+    benchmark: dict,
     regimes: dict,
     monthly_returns: list[dict],
     drawdown_limit: float,
@@ -103,6 +108,10 @@ def _build_checks(
     stress_metrics = stress.get("metrics", {})
     stress_return = float(stress_metrics.get("total_return", 0.0) or 0.0)
     stress_drawdown = float(stress_metrics.get("max_drawdown", 1.0) or 1.0)
+    benchmark_metrics = benchmark.get("metrics", {})
+    benchmark_return = float(benchmark_metrics.get("total_return", 0.0) or 0.0)
+    excess_return = float(benchmark.get("excessReturn", total_return - benchmark_return) or 0.0)
+    benchmark_drawdown = float(benchmark_metrics.get("max_drawdown", 0.0) or 0.0)
 
     return [
         _check(
@@ -151,6 +160,15 @@ def _build_checks(
             "> 0",
         ),
         _check(
+            "benchmark_outperformance",
+            "벤치마크 초과수익",
+            bool(benchmark.get("available")) and excess_return >= 0.005,
+            "blocker",
+            "같은 기간 단순 동일비중 보유보다 최소 0.5%p 이상 나아야 전략 엣지를 인정합니다.",
+            f"{total_return:.2%} vs {benchmark_return:.2%}",
+            ">= +0.50%p",
+        ),
+        _check(
             "drawdown_limit",
             "최대 낙폭",
             max_drop <= drawdown_limit,
@@ -158,6 +176,17 @@ def _build_checks(
             "전략 낙폭이 설정한 최대 허용 낙폭 이하여야 합니다.",
             round(max_drop, 6),
             round(drawdown_limit, 6),
+        ),
+        _check(
+            "benchmark_drawdown_efficiency",
+            "벤치마크 낙폭 효율",
+            not benchmark.get("available")
+            or benchmark_drawdown <= 0
+            or max_drop <= max(drawdown_limit, benchmark_drawdown * 1.25),
+            "warning",
+            "초과수익을 내더라도 시장 대비 낙폭이 과도하면 실전 운용 안정성이 낮습니다.",
+            f"{max_drop:.2%} vs {benchmark_drawdown:.2%}",
+            f"<= max({drawdown_limit:.2%}, benchmark * 1.25)",
         ),
         _check(
             "risk_kill_switch",
@@ -362,6 +391,48 @@ def _stress_validation(config: BacktestConfig, bars: list[Bar], result: Backtest
         "returnDrag": base_return - stress_return,
         "metrics": _compact_metrics(stressed.metrics),
     }
+
+
+def _benchmark_validation(config: BacktestConfig, bars: list[Bar], result: BacktestResult) -> dict:
+    equity = _equal_weight_buy_hold_equity(config, bars)
+    if len(equity) < 2:
+        return {"available": False, "reason": "benchmark requires at least two aligned market observations"}
+    metrics = summarize_performance(equity, [])
+    strategy_return = float(result.metrics.get("total_return", 0.0) or 0.0)
+    benchmark_return = float(metrics.get("total_return", 0.0) or 0.0)
+    return {
+        "available": True,
+        "name": "equal_weight_buy_hold",
+        "finalEquity": equity[-1],
+        "metrics": _compact_metrics(metrics),
+        "excessReturn": strategy_return - benchmark_return,
+    }
+
+
+def _equal_weight_buy_hold_equity(config: BacktestConfig, bars: list[Bar]) -> list[float]:
+    allowed = set(config.symbols)
+    closes_by_time: dict[datetime, dict[str, float]] = defaultdict(dict)
+    for bar in bars:
+        if not allowed or bar.symbol in allowed:
+            closes_by_time[bar.timestamp][bar.symbol] = bar.close
+    if not closes_by_time:
+        return []
+
+    first_prices: dict[str, float] = {}
+    equity = []
+    for timestamp in sorted(closes_by_time):
+        row = closes_by_time[timestamp]
+        for symbol, price in row.items():
+            if price > 0 and symbol not in first_prices:
+                first_prices[symbol] = price
+        normalized = [
+            price / first_prices[symbol]
+            for symbol, price in row.items()
+            if symbol in first_prices and first_prices[symbol] > 0 and price > 0
+        ]
+        if normalized:
+            equity.append(config.initial_capital * (sum(normalized) / len(normalized)))
+    return equity
 
 
 def _run_segment(config: BacktestConfig, bars: list[Bar]) -> BacktestResult:

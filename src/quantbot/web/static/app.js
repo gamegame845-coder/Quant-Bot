@@ -1038,7 +1038,7 @@ function renderAutoAssets(data) {
       ${logoImage(item.image, item.symbol, item.symbol)}
       <div>
         <strong>${escapeHtml(item.symbol)}</strong>
-        <span>점수 ${formatNumber(item.score, 1)} · 기술 ${formatNumber(item.technicalScore || item.score, 1)} · 뉴스 ${escapeHtml(item.newsTone || "중립")}</span>
+        <span>점수 ${formatNumber(item.score, 1)} · 알파 ${formatNumber(item.alphaScore ?? 50, 1)} · 일관성 ${formatNumber(item.consistencyScore ?? 50, 1)}</span>
       </div>
     `;
     fragment.append(card);

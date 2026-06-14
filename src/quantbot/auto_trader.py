@@ -120,6 +120,11 @@ class CandidateScore:
     liquidity_score: float
     relative_strength: float
     regime_alignment: float
+    alpha_score: float
+    consistency_score: float
+    tail_risk_score: float
+    beta_score: float
+    multi_horizon_score: float
     reason: str
     news_tone: str = "중립"
     news_headlines: list[str] = field(default_factory=list)
@@ -451,6 +456,11 @@ class PaperAutoTrader:
                         "liquidityScore": item.liquidity_score,
                         "relativeStrength": item.relative_strength,
                         "regimeAlignment": item.regime_alignment,
+                        "alphaScore": item.alpha_score,
+                        "consistencyScore": item.consistency_score,
+                        "tailRiskScore": item.tail_risk_score,
+                        "betaScore": item.beta_score,
+                        "multiHorizonScore": item.multi_horizon_score,
                         "reason": item.reason,
                         "newsTone": item.news_tone,
                         "newsHeadlines": item.news_headlines,
@@ -586,13 +596,18 @@ class PaperAutoTrader:
 
     def _build_targets(self, candidates: list[CandidateScore]) -> dict[str, float]:
         score_floor = 60.0 if self.market_regime.risk_on else 66.0
-        selected = [item for item in sorted(candidates, key=lambda row: row.score, reverse=True)[: self.config.top_k] if item.score >= score_floor]
-        total_score = sum(max(0.0, item.score) for item in selected)
-        raw_targets = {item.symbol: 0.0 for item in candidates}
-        if total_score > 0:
+        selected = [
+            item
+            for item in sorted(candidates, key=lambda row: row.score, reverse=True)[: self.config.top_k]
+            if item.score >= score_floor and edge_allocation_score(item) > 0
+        ]
+        edge_scores = {item.symbol: edge_allocation_score(item) for item in selected}
+        total_edge = sum(edge_scores.values())
+        raw_targets = {symbol: 0.0 for symbol in set(self.positions) | {item.symbol for item in candidates}}
+        if total_edge > 0:
             investable = min(self.config.risk.max_gross_exposure, 1.0 - self.config.risk.min_cash_weight) * self.market_regime.exposure_scale
             for item in selected:
-                raw_targets[item.symbol] = investable * item.score / total_score
+                raw_targets[item.symbol] = investable * edge_scores[item.symbol] / total_edge
         snapshot = PortfolioSnapshot(
             timestamp=datetime.now(tz=UTC),
             cash=self.cash,
@@ -805,7 +820,8 @@ def score_candidates(
     market_regime: MarketRegime | None = None,
 ) -> list[CandidateScore]:
     regime = market_regime or classify_market_regime(grouped)
-    benchmark_returns = benchmark_return_series(grouped)
+    benchmark_returns_60 = benchmark_return_series(grouped, lookback=61)
+    benchmark_returns_120 = benchmark_return_series(grouped, lookback=121)
     scores = []
     for symbol, bars in grouped.items():
         if len(bars) < 90:
@@ -830,10 +846,22 @@ def score_candidates(
             lower, _, upper = band
             bollinger_position = clamp((price - lower) / max(upper - lower, 1e-9), 0.0, 1.0)
         recent_returns = returns(closes[-min(61, len(closes)) :])
+        long_returns = returns(closes[-min(121, len(closes)) :])
         sharpe = annualized_sharpe(recent_returns)
         downside_vol = downside_volatility(recent_returns)
         liquidity_score = dollar_volume_score(bars)
-        relative_strength = relative_strength_score(recent_returns, benchmark_returns)
+        relative_strength = relative_strength_score(recent_returns, benchmark_returns_60)
+        alpha_score = alpha_quality_score(long_returns, benchmark_returns_120)
+        consistency_score = consistency_quality_score(long_returns, benchmark_returns_120)
+        tail_risk_score = tail_risk_quality_score(long_returns)
+        beta_score = beta_quality_score(long_returns, benchmark_returns_120)
+        multi_horizon_score = multi_horizon_quality_score(
+            momentum_30d,
+            momentum_60d,
+            momentum_120d,
+            trend_gap,
+            long_trend_gap,
+        )
         quality_score = quality_gate_score(
             momentum_30d=momentum_30d,
             momentum_60d=momentum_60d,
@@ -846,6 +874,11 @@ def score_candidates(
             rsi_value=rsi_value,
             liquidity_score=liquidity_score,
             relative_strength=relative_strength,
+            alpha_score=alpha_score,
+            consistency_score=consistency_score,
+            tail_risk_score=tail_risk_score,
+            beta_score=beta_score,
+            multi_horizon_score=multi_horizon_score,
         )
         if quality_score < 52.0:
             continue
@@ -860,20 +893,25 @@ def score_candidates(
         bollinger_score = clamp(100.0 - abs(bollinger_position - 0.58) * 130.0, 0.0, 100.0)
         sharpe_score = clamp(50.0 + sharpe * 14.0, 0.0, 100.0)
         technical_score = (
-            momentum_score * 0.18
-            + trend_score * 0.16
-            + vol_score * 0.10
-            + drawdown_score * 0.10
-            + rsi_score * 0.10
-            + macd_score * 0.08
-            + bollinger_score * 0.05
-            + sharpe_score * 0.08
-            + liquidity_score * 0.06
+            momentum_score * 0.09
+            + trend_score * 0.09
+            + vol_score * 0.06
+            + drawdown_score * 0.06
+            + rsi_score * 0.04
+            + macd_score * 0.04
+            + bollinger_score * 0.03
+            + sharpe_score * 0.06
+            + liquidity_score * 0.04
             + relative_strength * 0.06
             + quality_score * 0.08
-            + regime_alignment * 0.05
+            + regime_alignment * 0.04
+            + alpha_score * 0.10
+            + consistency_score * 0.06
+            + tail_risk_score * 0.05
+            + beta_score * 0.04
+            + multi_horizon_score * 0.06
         )
-        score = (technical_score * 0.86) + (news.score * 0.14)
+        score = (technical_score * 0.88) + (news.score * 0.12)
         reason = explain_score(momentum_30d, trend_gap, vol, drawdown, rsi_value, macd_gap, bollinger_position, sharpe, news)
         scores.append(
             CandidateScore(
@@ -895,6 +933,11 @@ def score_candidates(
                 liquidity_score=round(liquidity_score, 4),
                 relative_strength=round(relative_strength, 4),
                 regime_alignment=round(regime_alignment, 4),
+                alpha_score=round(alpha_score, 4),
+                consistency_score=round(consistency_score, 4),
+                tail_risk_score=round(tail_risk_score, 4),
+                beta_score=round(beta_score, 4),
+                multi_horizon_score=round(multi_horizon_score, 4),
                 reason=reason,
                 news_tone=news.tone,
                 news_headlines=list(news.headlines),
@@ -902,6 +945,22 @@ def score_candidates(
             )
         )
     return sorted(scores, key=lambda item: item.score, reverse=True)
+
+
+def edge_allocation_score(item: CandidateScore) -> float:
+    base = max(0.0, item.score - 52.0)
+    if base <= 0:
+        return 0.0
+    alpha = clamp(item.alpha_score / 70.0, 0.25, 1.35)
+    consistency = clamp(item.consistency_score / 60.0, 0.25, 1.20)
+    tail = clamp(item.tail_risk_score / 55.0, 0.15, 1.15)
+    beta = clamp(item.beta_score / 70.0, 0.25, 1.10)
+    multi_horizon = clamp(item.multi_horizon_score / 70.0, 0.30, 1.25)
+    liquidity = clamp(item.liquidity_score / 70.0, 0.35, 1.15)
+    news = clamp(item.news_score / 55.0, 0.35, 1.15)
+    volatility = clamp(0.45 / max(item.volatility, 0.08), 0.35, 1.25)
+    drawdown = clamp(1.0 - item.drawdown * 2.8, 0.20, 1.0)
+    return base * alpha * consistency * tail * beta * multi_horizon * liquidity * news * volatility * drawdown
 
 
 def annualized_sharpe(values: list[float]) -> float:
@@ -930,15 +989,15 @@ def dollar_volume_score(bars: list[Bar]) -> float:
     return clamp(30.0 + math.log10(avg_dollar_volume) * 8.0, 0.0, 100.0)
 
 
-def benchmark_return_series(grouped: dict[str, list[Bar]]) -> list[float]:
+def benchmark_return_series(grouped: dict[str, list[Bar]], lookback: int = 61) -> list[float]:
     for symbol in ["SPY", "QQQ", "VTI", "005930.KS"]:
         bars = grouped.get(symbol)
-        if bars and len(bars) >= 30:
-            return returns([bar.close for bar in bars[-61:]])
+        if bars and len(bars) >= max(30, min(lookback, 60)):
+            return returns([bar.close for bar in bars[-lookback:]])
     market_index = []
     rows_by_index: dict[int, list[float]] = {}
     for bars in grouped.values():
-        for index, bar in enumerate(bars[-61:]):
+        for index, bar in enumerate(bars[-lookback:]):
             rows_by_index.setdefault(index, []).append(bar.close)
     for index in sorted(rows_by_index):
         values = rows_by_index[index]
@@ -956,6 +1015,98 @@ def relative_strength_score(asset_returns: list[float], benchmark_returns: list[
     return clamp(50.0 + (asset_total - benchmark_total) * 180.0, 0.0, 100.0)
 
 
+def alpha_quality_score(asset_returns: list[float], benchmark_returns: list[float]) -> float:
+    if len(asset_returns) < 10 or len(benchmark_returns) < 10:
+        return 50.0
+    excess = paired_excess_returns(asset_returns, benchmark_returns)
+    if len(excess) < 10:
+        return 50.0
+    excess_total = math.prod([1.0 + value for value in excess]) - 1.0
+    volatility = pstdev(excess)
+    information_ratio = (mean(excess) / volatility) * math.sqrt(252) if volatility > 0 else 0.0
+    return clamp(50.0 + excess_total * 220.0 + information_ratio * 10.0, 0.0, 100.0)
+
+
+def consistency_quality_score(asset_returns: list[float], benchmark_returns: list[float]) -> float:
+    if len(asset_returns) < 10 or len(benchmark_returns) < 10:
+        return 50.0
+    count = min(len(asset_returns), len(benchmark_returns))
+    paired = list(zip(asset_returns[-count:], benchmark_returns[-count:], strict=False))
+    beat_rate = sum(1 for asset, benchmark in paired if asset > benchmark) / count
+    positive_rate = sum(1 for asset, _ in paired if asset > 0) / count
+    return clamp(beat_rate * 65.0 + positive_rate * 35.0, 0.0, 100.0)
+
+
+def tail_risk_quality_score(asset_returns: list[float]) -> float:
+    if len(asset_returns) < 10:
+        return 50.0
+    ordered = sorted(asset_returns)
+    tail_size = max(1, len(ordered) // 10)
+    tail = ordered[:tail_size]
+    cvar = abs(mean(tail))
+    worst = abs(min(0.0, ordered[0]))
+    return clamp(100.0 - cvar * 1_400.0 - worst * 450.0, 0.0, 100.0)
+
+
+def beta_quality_score(asset_returns: list[float], benchmark_returns: list[float]) -> float:
+    beta = market_beta(asset_returns, benchmark_returns)
+    if beta is None:
+        return 55.0
+    return clamp(100.0 - abs(beta - 1.0) * 34.0 - max(0.0, beta - 1.35) * 70.0, 0.0, 100.0)
+
+
+def multi_horizon_quality_score(
+    momentum_30d: float,
+    momentum_60d: float,
+    momentum_120d: float,
+    trend_gap: float,
+    long_trend_gap: float,
+) -> float:
+    positive_count = sum(
+        1
+        for value in [momentum_30d, momentum_60d, momentum_120d, trend_gap, long_trend_gap]
+        if value > 0
+    )
+    score = (
+        45.0
+        + momentum_30d * 95.0
+        + momentum_60d * 70.0
+        + momentum_120d * 42.0
+        + trend_gap * 110.0
+        + long_trend_gap * 85.0
+        + positive_count * 4.0
+    )
+    return clamp(score, 0.0, 100.0)
+
+
+def paired_excess_returns(asset_returns: list[float], benchmark_returns: list[float]) -> list[float]:
+    count = min(len(asset_returns), len(benchmark_returns))
+    if count <= 0:
+        return []
+    return [
+        asset - benchmark
+        for asset, benchmark in zip(asset_returns[-count:], benchmark_returns[-count:], strict=False)
+    ]
+
+
+def market_beta(asset_returns: list[float], benchmark_returns: list[float]) -> float | None:
+    count = min(len(asset_returns), len(benchmark_returns))
+    if count < 10:
+        return None
+    asset = asset_returns[-count:]
+    benchmark = benchmark_returns[-count:]
+    benchmark_mean = mean(benchmark)
+    variance = sum((value - benchmark_mean) ** 2 for value in benchmark)
+    if variance <= 0:
+        return None
+    asset_mean = mean(asset)
+    covariance = sum(
+        (asset_value - asset_mean) * (benchmark_value - benchmark_mean)
+        for asset_value, benchmark_value in zip(asset, benchmark, strict=False)
+    )
+    return covariance / variance
+
+
 def quality_gate_score(
     *,
     momentum_30d: float,
@@ -969,6 +1120,11 @@ def quality_gate_score(
     rsi_value: float,
     liquidity_score: float,
     relative_strength: float,
+    alpha_score: float,
+    consistency_score: float,
+    tail_risk_score: float,
+    beta_score: float,
+    multi_horizon_score: float,
 ) -> float:
     positive_trend = 1.0 if trend_gap > 0 and long_trend_gap > -0.02 else 0.0
     positive_momentum = 1.0 if momentum_30d > 0 and momentum_60d > -0.03 and momentum_120d > -0.08 else 0.0
@@ -979,8 +1135,13 @@ def quality_gate_score(
         + positive_momentum * 22.0
         + controlled_risk * 20.0
         + not_overheated * 10.0
-        + liquidity_score * 0.12
-        + relative_strength * 0.12
+        + liquidity_score * 0.08
+        + relative_strength * 0.08
+        + alpha_score * 0.08
+        + consistency_score * 0.06
+        + tail_risk_score * 0.05
+        + beta_score * 0.04
+        + multi_horizon_score * 0.07
     )
     return clamp(quality, 0.0, 100.0)
 

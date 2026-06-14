@@ -31,6 +31,11 @@ class AutoTraderTests(unittest.TestCase):
         self.assertGreater(candidates[0].quality_score, 0)
         self.assertGreater(candidates[0].liquidity_score, 0)
         self.assertGreaterEqual(candidates[0].relative_strength, 0)
+        self.assertGreaterEqual(candidates[0].alpha_score, 0)
+        self.assertGreaterEqual(candidates[0].consistency_score, 0)
+        self.assertGreaterEqual(candidates[0].tail_risk_score, 0)
+        self.assertGreaterEqual(candidates[0].beta_score, 0)
+        self.assertGreaterEqual(candidates[0].multi_horizon_score, 0)
         self.assertIsInstance(candidates[0].news_tone, str)
 
     def test_news_signal_affects_candidate_score(self):
@@ -54,6 +59,25 @@ class AutoTraderTests(unittest.TestCase):
         self.assertIn(regime.label, {"risk-on", "neutral", "risk-off", "insufficient-data"})
         self.assertGreaterEqual(regime.exposure_scale, 0)
         self.assertLessEqual(regime.exposure_scale, 1)
+
+    def test_edge_allocation_exits_stale_holdings(self):
+        bars = SyntheticDataSource(rows=220).fetch(["SPY", "QQQ", "AAPL", "MSFT", "NVDA"])
+        candidates = score_candidates(group_bars(bars))
+        trader = PaperAutoTrader(
+            Path("reports/test_edge_allocation_state.json"),
+            AutoTradeConfig(source="synthetic", symbols=["SPY", "QQQ", "AAPL", "MSFT", "NVDA"], rows=220, top_k=3),
+        )
+        trader.market_regime = classify_market_regime(group_bars(bars))
+        trader.last_prices = {symbol: values[-1].close for symbol, values in group_bars(bars).items()}
+        trader.positions["STALE"] = Position(symbol="STALE", quantity=1.0, avg_price=100.0)
+        trader.last_prices["STALE"] = 100.0
+
+        targets = trader._build_targets(candidates)
+
+        self.assertIn("STALE", targets)
+        self.assertEqual(targets["STALE"], 0.0)
+        self.assertLessEqual(sum(targets.values()), trader.config.risk.max_gross_exposure)
+        trader.state_path.unlink(missing_ok=True)
 
     def test_synthetic_data_ends_near_today_by_default(self):
         bars = SyntheticDataSource(rows=5).fetch(["SPY"])
@@ -83,6 +107,7 @@ class AutoTraderTests(unittest.TestCase):
         readiness_checks = {check["key"]: check for check in status["readiness"]["checks"]}
         self.assertIn("broker_contract", readiness_checks)
         self.assertFalse(readiness_checks["real_market_data"]["passed"])
+        self.assertFalse(readiness_checks["paper_edge"]["passed"])
         self.assertFalse(readiness_checks["broker_contract"]["passed"])
         self.assertFalse(readiness_checks["order_mapping_reviewed"]["passed"])
         self.assertTrue(Path(status["readinessReportPath"]).exists())
@@ -94,6 +119,8 @@ class AutoTraderTests(unittest.TestCase):
         self.assertGreaterEqual(len(status["symbolPerformance"]), 1)
         self.assertIn("technicalScore", status["candidates"][0])
         self.assertIn("qualityScore", status["candidates"][0])
+        self.assertIn("alphaScore", status["candidates"][0])
+        self.assertIn("tailRiskScore", status["candidates"][0])
         self.assertIn("newsScore", status["candidates"][0])
         self.assertIn("nextRunAt", status)
         self.assertIn("symbols", status["cycles"][-1])
