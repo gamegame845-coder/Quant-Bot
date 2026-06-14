@@ -8,7 +8,12 @@ from pathlib import Path
 from quantbot.backtester import BacktestResult
 
 
-def write_result(result: BacktestResult, output_prefix: str | Path, validation: dict | None = None) -> dict[str, Path]:
+def write_result(
+    result: BacktestResult,
+    output_prefix: str | Path,
+    validation: dict | None = None,
+    robustness: dict | None = None,
+) -> dict[str, Path]:
     prefix = Path(output_prefix)
     prefix.parent.mkdir(parents=True, exist_ok=True)
     paths = {
@@ -19,16 +24,27 @@ def write_result(result: BacktestResult, output_prefix: str | Path, validation: 
     if validation:
         paths["validation_json"] = prefix.with_suffix(".validation.json")
         paths["validation_csv"] = prefix.with_suffix(".validation.csv")
-    write_json(result, paths["json"], validation)
+    if robustness:
+        paths["robustness_json"] = prefix.with_suffix(".robustness.json")
+        paths["robustness_csv"] = prefix.with_suffix(".robustness.csv")
+    write_json(result, paths["json"], validation, robustness)
     write_equity_csv(result, paths["csv"])
-    write_html(result, paths["html"], validation)
+    write_html(result, paths["html"], validation, robustness)
     if validation:
         write_validation_json(validation, paths["validation_json"])
         write_validation_csv(validation, paths["validation_csv"])
+    if robustness:
+        write_robustness_json(robustness, paths["robustness_json"])
+        write_robustness_csv(robustness, paths["robustness_csv"])
     return paths
 
 
-def write_json(result: BacktestResult, path: str | Path, validation: dict | None = None) -> None:
+def write_json(
+    result: BacktestResult,
+    path: str | Path,
+    validation: dict | None = None,
+    robustness: dict | None = None,
+) -> None:
     payload = {
         "strategy": result.strategy_name,
         "initial_capital": result.initial_capital,
@@ -39,6 +55,8 @@ def write_json(result: BacktestResult, path: str | Path, validation: dict | None
     }
     if validation:
         payload["validation"] = validation
+    if robustness:
+        payload["robustness"] = robustness
     Path(path).write_text(json.dumps(payload, indent=2), encoding="utf-8")
 
 
@@ -86,13 +104,65 @@ def write_validation_csv(validation: dict, path: str | Path) -> None:
             )
 
 
-def write_html(result: BacktestResult, path: str | Path, validation: dict | None = None) -> None:
+def write_robustness_json(robustness: dict, path: str | Path) -> None:
+    Path(path).write_text(json.dumps(robustness, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
+def write_robustness_csv(robustness: dict, path: str | Path) -> None:
+    with Path(path).open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(
+            handle,
+            fieldnames=[
+                "name",
+                "label",
+                "available",
+                "required",
+                "passed",
+                "absolute_pass",
+                "edge_pass",
+                "validation_score",
+                "total_return",
+                "max_drawdown",
+                "sharpe",
+                "benchmark_excess_return",
+                "failed_blockers",
+            ],
+        )
+        writer.writeheader()
+        for row in robustness.get("scenarios", []):
+            metrics = row.get("metrics", {})
+            writer.writerow(
+                {
+                    "name": row.get("name", ""),
+                    "label": row.get("label", ""),
+                    "available": row.get("available", False),
+                    "required": row.get("required", False),
+                    "passed": row.get("passed", False),
+                    "absolute_pass": row.get("absolutePass", False),
+                    "edge_pass": row.get("edgePass", False),
+                    "validation_score": row.get("validationScore", ""),
+                    "total_return": metrics.get("total_return", ""),
+                    "max_drawdown": metrics.get("max_drawdown", ""),
+                    "sharpe": metrics.get("sharpe", ""),
+                    "benchmark_excess_return": row.get("benchmarkExcessReturn", ""),
+                    "failed_blockers": ";".join(row.get("failedBlockers", [])),
+                }
+            )
+
+
+def write_html(
+    result: BacktestResult,
+    path: str | Path,
+    validation: dict | None = None,
+    robustness: dict | None = None,
+) -> None:
     rows = "\n".join(
         f"<tr><td>{key}</td><td>{value:.6f}</td></tr>"
         for key, value in sorted(result.metrics.items())
     )
     equity_points = ",".join(f"{snapshot.equity:.2f}" for snapshot in result.equity_curve)
     validation_section = render_validation_html(validation)
+    robustness_section = render_robustness_html(robustness)
     html = f"""<!doctype html>
 <html lang="ko">
 <head>
@@ -115,6 +185,7 @@ def write_html(result: BacktestResult, path: str | Path, validation: dict | None
   <p>Initial capital: {result.initial_capital:.2f} / Final equity: {result.final_equity:.2f}</p>
   <table><tbody>{rows}</tbody></table>
   {validation_section}
+  {robustness_section}
   <h2>Equity Points</h2>
   <div class="curve"><code>{equity_points}</code></div>
 </body>
@@ -153,6 +224,48 @@ def render_validation_html(validation: dict | None) -> str:
   <table>
     <thead>
       <tr><th>Check</th><th>Status</th><th>Severity</th><th>Value</th><th>Threshold</th><th>Message</th></tr>
+    </thead>
+    <tbody>{''.join(rows)}</tbody>
+  </table>
+"""
+
+
+def render_robustness_html(robustness: dict | None) -> str:
+    if not robustness:
+        return ""
+    status = "PASS" if robustness.get("readyForRobustPaper") else "HOLD"
+    status_class = "ok" if robustness.get("readyForRobustPaper") else "fail"
+    edge = "confirmed" if robustness.get("edgeConfirmed") else "not confirmed"
+    rows = []
+    for scenario in robustness.get("scenarios", []):
+        metrics = scenario.get("metrics", {})
+        passed = "pass" if scenario.get("passed") else "hold"
+        passed_class = "ok" if scenario.get("passed") else "fail"
+        rows.append(
+            "<tr>"
+            f"<td>{escape(str(scenario.get('label', '')))}</td>"
+            f"<td class=\"{passed_class}\">{passed}</td>"
+            f"<td>{escape(str(scenario.get('rows', '')))}</td>"
+            f"<td>{float(metrics.get('total_return', 0.0) or 0.0):.2%}</td>"
+            f"<td>{float(metrics.get('max_drawdown', 0.0) or 0.0):.2%}</td>"
+            f"<td>{float(metrics.get('sharpe', 0.0) or 0.0):.2f}</td>"
+            f"<td>{escape(', '.join(scenario.get('failedBlockers', [])))}</td>"
+            "</tr>"
+        )
+    recommendations = "".join(f"<li>{escape(str(item))}</li>" for item in robustness.get("recommendations", []))
+    return f"""
+  <h2>Robustness Gate</h2>
+  <div class="summary">
+    <p><strong class="{status_class}">{status}</strong> / Score: {int(robustness.get("score", 0))} / Edge: {edge}</p>
+    <p>{escape(str(robustness.get("verdict", "")))}</p>
+    <ul>{recommendations}</ul>
+  </div>
+  <table>
+    <thead>
+      <tr>
+        <th>Scenario</th><th>Status</th><th>Rows</th><th>Return</th>
+        <th>Drawdown</th><th>Sharpe</th><th>Failed Gates</th>
+      </tr>
     </thead>
     <tbody>{''.join(rows)}</tbody>
   </table>

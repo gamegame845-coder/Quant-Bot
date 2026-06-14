@@ -28,6 +28,7 @@ from quantbot.goals import build_goal_plan
 from quantbot.monitoring import build_health_report, serialize_health
 from quantbot.reporting import write_result
 from quantbot.risk import RiskConfig, RiskManager
+from quantbot.robustness import build_robustness_report
 from quantbot.strategies import STRATEGIES, create_strategy
 from quantbot.validation import build_validation_report
 
@@ -837,7 +838,7 @@ def list_reports(project_root: Path) -> list[dict]:
         return []
     reports = []
     for path in sorted(report_dir.glob("*.json"), key=lambda item: item.stat().st_mtime, reverse=True):
-        if path.name.endswith(".validation.json"):
+        if path.name.endswith(".validation.json") or path.name.endswith(".robustness.json"):
             continue
         try:
             payload = json.loads(path.read_text(encoding="utf-8"))
@@ -860,6 +861,7 @@ def list_reports(project_root: Path) -> list[dict]:
             )
             continue
         validation = payload.get("validation", {})
+        robustness = payload.get("robustness", {})
         reports.append(
             {
                 "name": path.name,
@@ -871,6 +873,9 @@ def list_reports(project_root: Path) -> list[dict]:
                 "validation_score": validation.get("score"),
                 "ready_for_live": validation.get("readyForLive"),
                 "validation_verdict": validation.get("verdict", ""),
+                "robustness_score": robustness.get("score"),
+                "ready_for_robust_paper": robustness.get("readyForRobustPaper"),
+                "edge_confirmed": robustness.get("edgeConfirmed"),
             }
         )
     return reports[:20]
@@ -891,12 +896,13 @@ def run_dashboard_backtest(payload: dict, project_root: Path) -> dict:
     bars = fetch_market_bars(config)
     result = execute_backtest_with_bars(config, bars)
     validation = build_validation_report(config, bars, result)
+    robustness = build_robustness_report(config, bars)
     timestamp = datetime.now(tz=UTC).strftime("%Y%m%d_%H%M%S")
     safe_strategy = result.strategy_name.replace("/", "_").replace("\\", "_")
     output_prefix = project_root / "reports" / f"dashboard_{safe_strategy}_{timestamp}"
-    paths = write_result(result, output_prefix, validation)
+    paths = write_result(result, output_prefix, validation, robustness)
     return {
-        "result": serialize_result(result, validation),
+        "result": serialize_result(result, validation, robustness),
         "reports": {key: str(path.relative_to(project_root)).replace("\\", "/") for key, path in paths.items()},
         "availableReports": list_reports(project_root),
     }
@@ -1135,7 +1141,11 @@ def empty_compare_response(message: str) -> dict:
     }
 
 
-def serialize_result(result: BacktestResult, validation: dict | None = None) -> dict:
+def serialize_result(
+    result: BacktestResult,
+    validation: dict | None = None,
+    robustness: dict | None = None,
+) -> dict:
     payload = {
         "strategy": result.strategy_name,
         "initialCapital": result.initial_capital,
@@ -1169,6 +1179,8 @@ def serialize_result(result: BacktestResult, validation: dict | None = None) -> 
     }
     if validation is not None:
         payload["validation"] = validation
+    if robustness is not None:
+        payload["robustness"] = robustness
     return payload
 
 
@@ -1380,7 +1392,13 @@ def strategy_param_schema(name: str) -> list[dict]:
             {"name": "top_k", "type": "number", "value": 4},
             {"name": "gross_weight", "type": "number", "value": 0.8},
             {"name": "core_weight", "type": "number", "value": 0.2},
+            {"name": "risk_off_weight", "type": "number", "value": 0.45},
             {"name": "rebalance_every", "type": "number", "value": 20},
+            {"name": "market_drawdown_window", "type": "number", "value": 63},
+            {"name": "stress_drawdown", "type": "number", "value": 0.08},
+            {"name": "stress_volatility", "type": "number", "value": 0.32},
+            {"name": "minimum_score", "type": "number", "value": 0.02},
+            {"name": "unanchored_gross_scale", "type": "number", "value": 0.55},
         ],
         "sma_crossover": [
             {"name": "fast", "type": "number", "value": 20},

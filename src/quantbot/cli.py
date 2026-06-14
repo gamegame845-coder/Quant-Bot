@@ -9,6 +9,7 @@ from quantbot.data import CcxtOhlcvSource, CsvDataSource, SyntheticDataSource, Y
 from quantbot.execution import PaperBroker, TradingRunner
 from quantbot.reporting import write_result
 from quantbot.risk import RiskManager
+from quantbot.robustness import build_robustness_report
 from quantbot.strategies import STRATEGIES, create_strategy
 from quantbot.validation import build_validation_report
 
@@ -90,7 +91,8 @@ def _run_backtest(config: BacktestConfig, output_prefix: str) -> None:
     )
     result = backtester.run(bars, strategy)
     validation = build_validation_report(config, bars, result)
-    paths = write_result(result, output_prefix, validation)
+    robustness = build_robustness_report(config, bars)
+    paths = write_result(result, output_prefix, validation, robustness)
     print(f"Strategy: {result.strategy_name}")
     print(f"Initial capital: {result.initial_capital:,.2f}")
     print(f"Final equity: {result.final_equity:,.2f}")
@@ -99,6 +101,10 @@ def _run_backtest(config: BacktestConfig, output_prefix: str) -> None:
     if result.risk_reason:
         print(f"Risk status: {result.risk_reason}")
     print(f"Validation ready: {validation['readyForLive']} / score: {validation['score']}")
+    print(
+        "Robust paper ready: "
+        f"{robustness['readyForRobustPaper']} / edge: {robustness['edgeConfirmed']} / score: {robustness['score']}"
+    )
     if quality.rejected_rows:
         print(f"Data quality: rejected_rows={quality.rejected_rows}")
     print("Reports:")

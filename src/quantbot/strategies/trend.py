@@ -218,16 +218,21 @@ class MomentumRotationStrategy(Strategy):
 
 @dataclass
 class AdaptiveMomentumStrategy(Strategy):
-    lookback: int = 126
-    short_lookback: int = 63
-    trend_window: int = 180
-    vol_window: int = 30
+    lookback: int = 63
+    short_lookback: int = 21
+    trend_window: int = 126
+    vol_window: int = 20
     top_k: int = 4
     gross_weight: float = 0.80
     max_position_weight: float = 0.25
     rebalance_every: int = 20
     core_weight: float = 0.20
     risk_off_weight: float = 0.45
+    market_drawdown_window: int = 63
+    stress_drawdown: float = 0.08
+    stress_volatility: float = 0.32
+    minimum_score: float = 0.02
+    unanchored_gross_scale: float = 0.55
     core_symbols: tuple[str, ...] = ("SPY", "QQQ", "XLK", "SMH", "SCHD")
     defensive_symbols: tuple[str, ...] = ("SPY", "QQQ", "SCHD", "TLT", "GLD")
 
@@ -236,7 +241,13 @@ class AdaptiveMomentumStrategy(Strategy):
 
     @property
     def required_bars(self) -> int:
-        return max(self.lookback, self.short_lookback, self.trend_window, self.vol_window) + 1
+        return max(
+            self.lookback,
+            self.short_lookback,
+            self.trend_window,
+            self.vol_window,
+            self.market_drawdown_window,
+        ) + 1
 
     def generate_targets(self, context: StrategyContext) -> TargetWeights:
         if self.rebalance_every > 1 and context.step % self.rebalance_every != 0:
@@ -247,6 +258,7 @@ class AdaptiveMomentumStrategy(Strategy):
             return {}
 
         risk_on = self._market_risk_on(context, active)
+        exposure_scale = self._market_exposure_scale(context, active)
         rows = []
         allowed_symbols = active if risk_on else [symbol for symbol in active if symbol in self.defensive_symbols]
         for symbol in allowed_symbols:
@@ -273,10 +285,14 @@ class AdaptiveMomentumStrategy(Strategy):
                 - volatility_penalty * 0.18
                 - drawdown * 0.22
             )
-            if score > 0:
+            if score > self.minimum_score:
                 rows.append((symbol, score))
 
-        core_targets = self._core_targets(context, active) if risk_on else {}
+        base_gross = self.gross_weight if risk_on else min(self.gross_weight, self.risk_off_weight)
+        if not any(symbol in self.defensive_symbols for symbol in active):
+            base_gross *= self.unanchored_gross_scale
+        gross_weight = base_gross * exposure_scale
+        core_targets = self._core_targets(context, active, gross_cap=gross_weight) if risk_on else {}
         if not rows:
             if core_targets:
                 return {symbol: core_targets.get(symbol, 0.0) for symbol in active}
@@ -287,7 +303,6 @@ class AdaptiveMomentumStrategy(Strategy):
         if total_score <= 0:
             return {symbol: 0.0 for symbol in active}
 
-        gross_weight = self.gross_weight if risk_on else min(self.gross_weight, self.risk_off_weight)
         targets = {symbol: core_targets.get(symbol, 0.0) for symbol in active}
         remaining = max(0.0, gross_weight - sum(targets.values()))
         tactical_budget = remaining
@@ -302,7 +317,12 @@ class AdaptiveMomentumStrategy(Strategy):
             remaining -= target
         return targets
 
-    def _core_targets(self, context: StrategyContext, active: list[str]) -> TargetWeights:
+    def _core_targets(
+        self,
+        context: StrategyContext,
+        active: list[str],
+        gross_cap: float | None = None,
+    ) -> TargetWeights:
         candidates = []
         for symbol in self.core_symbols:
             if symbol not in active:
@@ -318,7 +338,11 @@ class AdaptiveMomentumStrategy(Strategy):
                 candidates.append(symbol)
         if not candidates:
             return {}
-        gross = min(self.core_weight, self.gross_weight)
+        gross = min(
+            self.core_weight,
+            self.gross_weight,
+            gross_cap if gross_cap is not None else self.gross_weight,
+        )
         per_symbol = min(self.max_position_weight, gross / len(candidates))
         return {symbol: per_symbol for symbol in candidates}
 
@@ -340,6 +364,45 @@ class AdaptiveMomentumStrategy(Strategy):
             if closes[-1] > trend and momentum > -0.02:
                 votes += 1
         return observed == 0 or votes >= max(1, observed // 2 + 1)
+
+    def _market_exposure_scale(self, context: StrategyContext, active: list[str]) -> float:
+        proxies = [symbol for symbol in ("SPY", "QQQ", "XLK", "005930.KS") if symbol in active]
+        if not proxies:
+            proxies = active[: min(3, len(active))]
+        drawdowns = []
+        volatilities = []
+        negative_votes = 0
+        observed = 0
+        for symbol in proxies:
+            closes = context.closes(symbol)
+            if len(closes) < max(self.short_lookback, self.market_drawdown_window, self.vol_window) + 1:
+                continue
+            trend = sma(closes, min(self.trend_window, len(closes)))
+            if trend is None or trend <= 0:
+                continue
+            observed += 1
+            momentum = closes[-1] / closes[-self.short_lookback] - 1.0
+            trend_gap = closes[-1] / trend - 1.0
+            if momentum < -0.02 or trend_gap < -0.04:
+                negative_votes += 1
+            drawdowns.append(max_drawdown(closes[-self.market_drawdown_window :]))
+            recent_returns = returns(closes[-(self.vol_window + 1) :])
+            if recent_returns:
+                avg_abs_return = sum(abs(value) for value in recent_returns) / len(recent_returns)
+                volatilities.append(avg_abs_return * (252**0.5))
+        if observed == 0:
+            return 1.0
+
+        scale = 1.0
+        average_drawdown = sum(drawdowns) / len(drawdowns) if drawdowns else 0.0
+        average_volatility = sum(volatilities) / len(volatilities) if volatilities else 0.0
+        if average_drawdown >= self.stress_drawdown:
+            scale *= 0.65
+        if average_volatility >= self.stress_volatility:
+            scale *= 0.75
+        if negative_votes / observed >= 0.50:
+            scale *= 0.75
+        return max(0.35, min(1.0, scale))
 
 
 @dataclass

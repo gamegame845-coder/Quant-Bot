@@ -1458,6 +1458,12 @@ function renderBacktest(result) {
     rows.push(["검증 점수", `${formatInteger(validation.score)}/100`, Number(validation.score || 0) - 70]);
     rows.push(["실거래 판정", validation.readyForLive ? "검토 가능" : "보류", validation.readyForLive ? 1 : -1]);
   }
+  const robustness = result.robustness || null;
+  if (robustness) {
+    rows.push(["Robustness", `${formatInteger(robustness.score)}/100`, Number(robustness.score || 0) - 70]);
+    rows.push(["Paper gate", robustness.readyForRobustPaper ? "Pass" : "Hold", robustness.readyForRobustPaper ? 1 : -1]);
+    rows.push(["Benchmark edge", robustness.edgeConfirmed ? "Confirmed" : "Weak", robustness.edgeConfirmed ? 1 : -1]);
+  }
   renderResultOverview(result);
   renderResultInfographics(result);
   elements.metrics.innerHTML = "";
@@ -1536,6 +1542,7 @@ function renderResultInfographics(result = null) {
 
 function renderResultGuide(result) {
   const validation = result.validation || null;
+  const robustness = result.robustness || null;
   if (validation) {
     const failedChecks = (validation.checks || [])
       .filter((check) => !check.passed)
@@ -1552,6 +1559,7 @@ function renderResultGuide(result) {
     const notes = recommendations.map((item) => `<span>${escapeHtml(item)}</span>`).join("");
     const tone = validation.readyForLive ? "good" : "warn";
     const title = validation.readyForLive ? "최소 검증 조건 통과" : "실거래 보류";
+    const robustnessCard = robustness ? renderRobustnessGuideCard(robustness) : "";
     elements.resultGuide.innerHTML = `
       <div class="guide-card ${tone}">
         <strong>${title} · ${formatInteger(validation.score)}/100</strong>
@@ -1559,6 +1567,7 @@ function renderResultGuide(result) {
         ${details ? `<div class="validation-grid">${details}</div>` : ""}
         ${notes ? `<div class="validation-notes">${notes}</div>` : ""}
       </div>
+      ${robustnessCard}
     `;
     return;
   }
@@ -1584,6 +1593,36 @@ function renderResultGuide(result) {
     <div class="guide-card ${tone}">
       <strong>${title}</strong>
       <span>${body}</span>
+    </div>
+  `;
+}
+
+function renderRobustnessGuideCard(robustness) {
+  const tone = robustness.readyForRobustPaper ? "good" : "warn";
+  const edgeText = robustness.edgeConfirmed ? "benchmark edge confirmed" : "benchmark edge weak";
+  const scenarios = (robustness.scenarios || [])
+    .filter((scenario) => scenario.available && !scenario.passed)
+    .slice(0, 4)
+    .map((scenario) => {
+      const metrics = scenario.metrics || {};
+      return `
+        <span class="validation-chip">
+          <b>${escapeHtml(scenario.name)}</b>
+          <small>${formatSignedPct(metrics.total_return || 0)} / ${formatLossPct(metrics.max_drawdown || 0)}</small>
+        </span>
+      `;
+    })
+    .join("");
+  const notes = (robustness.recommendations || [])
+    .slice(0, 3)
+    .map((item) => `<span>${escapeHtml(item)}</span>`)
+    .join("");
+  return `
+    <div class="guide-card ${tone}">
+      <strong>Robustness ${formatInteger(robustness.score)}/100 / ${edgeText}</strong>
+      <span>${escapeHtml(robustness.verdict || "")}</span>
+      ${scenarios ? `<div class="validation-grid">${scenarios}</div>` : ""}
+      ${notes ? `<div class="validation-notes">${notes}</div>` : ""}
     </div>
   `;
 }
