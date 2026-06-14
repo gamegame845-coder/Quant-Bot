@@ -48,7 +48,10 @@ class ValidationTests(unittest.TestCase):
         self.assertTrue(report["stress"]["available"])
         self.assertGreaterEqual(report["walkForward"]["foldCount"], 1)
         self.assertIn("positiveExcessRate", report["walkForward"])
+        self.assertIn("benchmarkEdgeRate", report["walkForward"])
         self.assertIn("averageExcessReturn", report["walkForward"])
+        self.assertIn("averageDrawdown", report["walkForward"])
+        self.assertIn("averageBenchmarkDrawdown", report["walkForward"])
         self.assertGreaterEqual(len(report["recommendations"]), 1)
 
 

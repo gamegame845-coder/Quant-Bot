@@ -28,11 +28,13 @@ class Backtester:
         initial_capital: float = 10_000.0,
         fee_bps: float = 10.0,
         slippage_bps: float = 5.0,
+        min_trade_pct: float = 0.005,
         risk_manager: RiskManager | None = None,
     ):
         self.initial_capital = initial_capital
         self.fee_bps = fee_bps
         self.slippage_bps = slippage_bps
+        self.min_trade_pct = min_trade_pct
         self.risk_manager = risk_manager or RiskManager(RiskConfig.student_default())
 
     def run(self, bars: list[Bar], strategy: Strategy) -> BacktestResult:
@@ -145,7 +147,7 @@ class Backtester:
             current_value = position.market_value(price)
             target_value = equity * target_weight
             delta_value = target_value - current_value
-            if abs(delta_value) < max(1.0, equity * 0.0001):
+            if abs(delta_value) < max(2.0, equity * self.min_trade_pct):
                 continue
 
             side = OrderSide.BUY if delta_value > 0 else OrderSide.SELL

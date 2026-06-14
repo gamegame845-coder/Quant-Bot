@@ -100,6 +100,7 @@ class YahooFinanceSource:
     interval: str = "1d"
     cache_dir: str | Path | None = None
     timeout: int = 10
+    auto_adjust: bool = True
 
     def fetch(self, symbols: list[str]) -> list[Bar]:
         try:
@@ -122,7 +123,7 @@ class YahooFinanceSource:
                 "interval": self.interval,
                 "progress": False,
                 "threads": False,
-                "auto_adjust": False,
+                "auto_adjust": self.auto_adjust,
                 "timeout": self.timeout,
             }
             try:

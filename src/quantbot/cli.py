@@ -1,13 +1,16 @@
 from __future__ import annotations
 
 import argparse
+from datetime import UTC, datetime, timedelta
+
 from quantbot.backtester import Backtester
 from quantbot.config import BacktestConfig, load_backtest_config
-from quantbot.data import CcxtOhlcvSource, CsvDataSource, SyntheticDataSource, YahooFinanceSource
+from quantbot.data import CcxtOhlcvSource, CsvDataSource, SyntheticDataSource, YahooFinanceSource, clean_bars
 from quantbot.execution import PaperBroker, TradingRunner
 from quantbot.reporting import write_result
 from quantbot.risk import RiskManager
 from quantbot.strategies import STRATEGIES, create_strategy
+from quantbot.validation import build_validation_report
 
 
 def main() -> None:
@@ -75,6 +78,8 @@ def _print_strategies() -> None:
 def _run_backtest(config: BacktestConfig, output_prefix: str) -> None:
     data_source = _build_data_source(config)
     bars = data_source.fetch(config.symbols)
+    bars, quality = clean_bars(bars)
+    bars = _trim_bars_to_recent_rows(bars, config.rows)
     strategy = _build_strategy(config)
     risk_manager = RiskManager(config.risk)
     backtester = Backtester(
@@ -84,7 +89,8 @@ def _run_backtest(config: BacktestConfig, output_prefix: str) -> None:
         risk_manager=risk_manager,
     )
     result = backtester.run(bars, strategy)
-    paths = write_result(result, output_prefix)
+    validation = build_validation_report(config, bars, result)
+    paths = write_result(result, output_prefix, validation)
     print(f"Strategy: {result.strategy_name}")
     print(f"Initial capital: {result.initial_capital:,.2f}")
     print(f"Final equity: {result.final_equity:,.2f}")
@@ -92,6 +98,9 @@ def _run_backtest(config: BacktestConfig, output_prefix: str) -> None:
         print(f"{key}: {value:.6f}")
     if result.risk_reason:
         print(f"Risk status: {result.risk_reason}")
+    print(f"Validation ready: {validation['readyForLive']} / score: {validation['score']}")
+    if quality.rejected_rows:
+        print(f"Data quality: rejected_rows={quality.rejected_rows}")
     print("Reports:")
     for report_type, path in paths.items():
         print(f"  {report_type}: {path}")
@@ -139,10 +148,21 @@ def _build_data_source(config: BacktestConfig):
             raise ValueError("csv source needs csv_path")
         return CsvDataSource(config.csv_path)
     if config.source == "yahoo":
-        return YahooFinanceSource()
+        start = (datetime.now(tz=UTC) - timedelta(days=max(int(config.rows * 1.5), 365))).date().isoformat()
+        return YahooFinanceSource(start=start)
     if config.source == "ccxt":
         return CcxtOhlcvSource(limit=config.rows)
     raise ValueError(f"Unknown source: {config.source}")
+
+
+def _trim_bars_to_recent_rows(bars: list, rows: int) -> list:
+    if rows <= 0:
+        return bars
+    timestamps = sorted({bar.timestamp for bar in bars})
+    if len(timestamps) <= rows:
+        return bars
+    allowed = set(timestamps[-rows:])
+    return [bar for bar in bars if bar.timestamp in allowed]
 
 
 def _parse_params(raw_params: list[str]) -> dict:

@@ -13,6 +13,7 @@ class StrategyTests(unittest.TestCase):
             "rsi_mean_reversion",
             "volatility_breakout",
             "trend_following",
+            "adaptive_momentum",
             "equal_weight_rebalance",
             "pairs_trading",
             "inverse_volatility",
@@ -37,6 +38,35 @@ class StrategyTests(unittest.TestCase):
         targets = strategy.generate_targets(context)
         self.assertGreater(sum(targets.values()), 0)
         self.assertLessEqual(sum(targets.values()), 0.8)
+
+    def test_adaptive_momentum_caps_positions_and_skips_between_rebalances(self):
+        bars = SyntheticDataSource(rows=240).fetch(["SPY", "QQQ", "XLK", "TLT", "GLD"])
+        history = {}
+        for bar in bars:
+            history.setdefault(bar.symbol, []).append(bar)
+        positions = {symbol: Position(symbol) for symbol in history}
+        strategy = create_strategy("adaptive_momentum", rebalance_every=20, top_k=4)
+        off_cycle = StrategyContext(
+            timestamp=bars[-1].timestamp,
+            step=239,
+            history=history,
+            positions=positions,
+            cash=1_000,
+            equity=1_000,
+        )
+        self.assertEqual(strategy.generate_targets(off_cycle), {})
+
+        rebalance = StrategyContext(
+            timestamp=bars[-1].timestamp,
+            step=240,
+            history=history,
+            positions=positions,
+            cash=1_000,
+            equity=1_000,
+        )
+        targets = strategy.generate_targets(rebalance)
+        self.assertLessEqual(sum(targets.values()), 0.800001)
+        self.assertTrue(all(value <= 0.250001 for value in targets.values()))
 
 
 if __name__ == "__main__":

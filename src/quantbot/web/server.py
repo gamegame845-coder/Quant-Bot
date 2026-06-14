@@ -996,9 +996,20 @@ def fetch_market_bars(config: BacktestConfig) -> list:
     data_source = build_data_source(config)
     bars = data_source.fetch(config.symbols)
     bars, _report = clean_bars(bars)
+    bars = trim_bars_to_recent_rows(bars, config.rows)
     if not bars:
         raise ValueError(no_market_data_message(config))
     return bars
+
+
+def trim_bars_to_recent_rows(bars: list, rows: int) -> list:
+    if rows <= 0:
+        return bars
+    timestamps = sorted({bar.timestamp for bar in bars})
+    if len(timestamps) <= rows:
+        return bars
+    allowed = set(timestamps[-rows:])
+    return [bar for bar in bars if bar.timestamp in allowed]
 
 
 def execute_backtest_with_bars(config: BacktestConfig, bars: list) -> BacktestResult:
@@ -1051,7 +1062,7 @@ def payload_to_config(payload: dict, project_root: Path) -> BacktestConfig:
     return BacktestConfig(
         source=str(payload.get("source", "synthetic")),
         symbols=normalize_symbols(payload.get("symbols", ["SPY", "QQQ", "005930.KS"])),
-        strategy=str(payload.get("strategy", "sma_crossover")),
+        strategy=str(payload.get("strategy", "adaptive_momentum")),
         strategy_params=dict(payload.get("strategyParams", {})),
         initial_capital=float(payload.get("initialCapital", 1_000.0)),
         fee_bps=float(payload.get("feeBps", 10.0)),
@@ -1093,7 +1104,7 @@ def build_data_source(config: BacktestConfig):
             raise ValueError("내 파일을 쓰려면 가격 파일 위치가 필요합니다")
         return CsvDataSource(config.csv_path)
     if config.source == "yahoo":
-        start = (datetime.now(tz=UTC) - timedelta(days=max(config.rows * 2, 365))).date().isoformat()
+        start = (datetime.now(tz=UTC) - timedelta(days=max(int(config.rows * 1.5), 365))).date().isoformat()
         return YahooFinanceSource(start=start)
     if config.source == "ccxt":
         return CcxtOhlcvSource(limit=config.rows)
@@ -1216,6 +1227,7 @@ def build_compare_summary(rows: list[dict]) -> dict:
 
 def default_compare_strategies() -> list[str]:
     return [
+        "adaptive_momentum",
         "sma_crossover",
         "momentum_rotation",
         "inverse_volatility",
@@ -1235,7 +1247,7 @@ def starter_profiles() -> list[dict]:
             "label": "토스 주식 자동선정",
             "source": "synthetic",
             "symbols": market_presets()["toss_stocks"],
-            "strategy": "factor_blend",
+            "strategy": "adaptive_momentum",
             "initialCapital": 1000,
             "rows": 500,
             "feeBps": 1,
@@ -1253,6 +1265,7 @@ def starter_profiles() -> list[dict]:
             "feeBps": 1,
             "slippageBps": 2,
             "compareStrategies": [
+                "adaptive_momentum",
                 "inverse_volatility",
                 "equal_weight_rebalance",
                 "trend_following",
@@ -1265,12 +1278,13 @@ def starter_profiles() -> list[dict]:
             "label": "미국 대형주 탐색",
             "source": "synthetic",
             "symbols": market_presets()["us_large_cap"],
-            "strategy": "momentum_rotation",
+            "strategy": "adaptive_momentum",
             "initialCapital": 1000,
             "rows": 500,
             "feeBps": 1,
             "slippageBps": 2,
             "compareStrategies": [
+                "adaptive_momentum",
                 "momentum_rotation",
                 "vol_scaled_momentum",
                 "trend_following",
@@ -1283,12 +1297,13 @@ def starter_profiles() -> list[dict]:
             "label": "전체 시장 넓게 보기",
             "source": "synthetic",
             "symbols": market_presets()["all_assets"],
-            "strategy": "factor_blend",
+            "strategy": "adaptive_momentum",
             "initialCapital": 1000,
             "rows": 420,
             "feeBps": 3,
             "slippageBps": 4,
             "compareStrategies": [
+                "adaptive_momentum",
                 "factor_blend",
                 "vol_scaled_momentum",
                 "momentum_rotation",
@@ -1308,6 +1323,7 @@ def default_strategy_params(name: str) -> dict:
 
 def friendly_strategy_name(name: str) -> str:
     names = {
+        "adaptive_momentum": "검증형 적응 모멘텀",
         "auto_readiness": "실거래 준비도",
         "buy_and_hold": "사서 기다리기",
         "sma_crossover": "흐름 좋아지면 사기",
@@ -1332,6 +1348,7 @@ def friendly_strategy_name(name: str) -> str:
 
 def plain_strategy_summary(name: str) -> str:
     summaries = {
+        "adaptive_momentum": "장기 추세, 최근 강도, 변동성, 낙폭을 함께 보고 월간으로 갈아타며 회복장을 놓치지 않도록 코어 ETF를 일부 유지하는 방법",
         "buy_and_hold": "처음에 사고 중간에 자주 바꾸지 않는 가장 단순한 방법",
         "sma_crossover": "짧은 흐름이 긴 흐름보다 좋아질 때만 사는 기본 방법",
         "ema_crossover": "최근 가격 변화에 더 빠르게 반응해서 따라가는 방법",
@@ -1355,6 +1372,16 @@ def plain_strategy_summary(name: str) -> str:
 
 def strategy_param_schema(name: str) -> list[dict]:
     schemas = {
+        "adaptive_momentum": [
+            {"name": "lookback", "type": "number", "value": 63},
+            {"name": "short_lookback", "type": "number", "value": 21},
+            {"name": "trend_window", "type": "number", "value": 126},
+            {"name": "vol_window", "type": "number", "value": 20},
+            {"name": "top_k", "type": "number", "value": 4},
+            {"name": "gross_weight", "type": "number", "value": 0.8},
+            {"name": "core_weight", "type": "number", "value": 0.2},
+            {"name": "rebalance_every", "type": "number", "value": 20},
+        ],
         "sma_crossover": [
             {"name": "fast", "type": "number", "value": 20},
             {"name": "slow", "type": "number", "value": 50},

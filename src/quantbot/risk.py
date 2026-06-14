@@ -62,6 +62,9 @@ class RiskManager:
 
         snapshot_day = snapshot.timestamp.date()
         if self.state.current_day != snapshot_day:
+            if self.state.kill_switch_active and self.state.reason.startswith("daily loss breached"):
+                self.state.kill_switch_active = False
+                self.state.reason = ""
             self.state.current_day = snapshot_day
             self.state.day_start_equity = snapshot.equity
 

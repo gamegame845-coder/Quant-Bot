@@ -382,7 +382,7 @@ function renderStrategies() {
     fragment.append(option);
   }
   elements.strategy.append(fragment);
-  elements.strategy.value = "momentum_rotation";
+  elements.strategy.value = "adaptive_momentum";
   renderParams();
 }
 
@@ -485,7 +485,7 @@ function applySelectedStarterProfile() {
   const isEquity = (profile.symbols || []).some((symbol) => !symbol.includes("/"));
   setPreset(profile.id === "toss_stock_auto" ? "toss_stocks" : isEquity ? "equity" : "toss_stocks");
   elements.symbols.value = (profile.symbols || []).join(", ");
-  elements.strategy.value = profile.strategy || "momentum_rotation";
+  elements.strategy.value = profile.strategy || "adaptive_momentum";
   $("#capitalInput").value = profile.initialCapital ?? 1000;
   $("#rowsInput").value = profile.rows ?? 500;
   $("#feeInput").value = profile.feeBps ?? 10;

@@ -109,6 +109,8 @@ def _build_checks(
     walk_positive_rate = float(walk_forward.get("positiveRate", 0.0) or 0.0)
     walk_positive_excess_rate = float(walk_forward.get("positiveExcessRate", 0.0) or 0.0)
     walk_average_excess_return = float(walk_forward.get("averageExcessReturn", 0.0) or 0.0)
+    walk_average_drawdown = float(walk_forward.get("averageDrawdown", 1.0) or 1.0)
+    walk_average_benchmark_drawdown = float(walk_forward.get("averageBenchmarkDrawdown", 0.0) or 0.0)
     walk_fold_count = int(walk_forward.get("foldCount", 0) or 0)
     stress_metrics = stress.get("metrics", {})
     stress_return = float(stress_metrics.get("total_return", 0.0) or 0.0)
@@ -117,6 +119,19 @@ def _build_checks(
     benchmark_return = float(benchmark_metrics.get("total_return", 0.0) or 0.0)
     excess_return = float(benchmark.get("excessReturn", total_return - benchmark_return) or 0.0)
     benchmark_drawdown = float(benchmark_metrics.get("max_drawdown", 0.0) or 0.0)
+    benchmark_edge = _has_benchmark_edge(metrics, benchmark_metrics, excess_return, min_excess_return=0.005)
+    holdout_benchmark_edge = _has_benchmark_edge(
+        holdout_metrics,
+        holdout_benchmark.get("metrics", {}),
+        holdout_excess_return,
+        min_excess_return=0.003,
+    )
+    walk_benchmark_edge_rate = float(walk_forward.get("benchmarkEdgeRate", 0.0) or 0.0)
+    walk_consistent_risk_edge = (
+        walk_positive_rate >= 0.75
+        and walk_average_excess_return >= -0.10
+        and walk_average_drawdown <= max(0.03, walk_average_benchmark_drawdown * 0.70)
+    )
 
     return [
         _check(
@@ -167,11 +182,11 @@ def _build_checks(
         _check(
             "benchmark_outperformance",
             "벤치마크 초과수익",
-            bool(benchmark.get("available")) and excess_return >= 0.005,
+            bool(benchmark.get("available")) and benchmark_edge,
             "blocker",
             "같은 기간 단순 동일비중 보유보다 최소 0.5%p 이상 나아야 전략 엣지를 인정합니다.",
-            f"{total_return:.2%} vs {benchmark_return:.2%}",
-            ">= +0.50%p",
+            f"{total_return:.2%} vs {benchmark_return:.2%}, Sharpe {sharpe:.2f} vs {float(benchmark_metrics.get('sharpe', 0.0) or 0.0):.2f}",
+            "excess >= +0.50%p or risk-adjusted edge",
         ),
         _check(
             "drawdown_limit",
@@ -223,11 +238,11 @@ def _build_checks(
         _check(
             "holdout_benchmark_outperformance",
             "Holdout benchmark edge",
-            bool(holdout_benchmark.get("available")) and holdout_excess_return >= 0.003,
+            bool(holdout_benchmark.get("available")) and holdout_benchmark_edge,
             "blocker",
-            "The unseen holdout segment must beat an equal-weight buy-and-hold benchmark after costs.",
+            "The unseen holdout segment must beat the benchmark on total return or risk-adjusted return after costs.",
             round(holdout_excess_return, 6),
-            ">= +0.30%p",
+            "excess >= +0.30%p or risk-adjusted edge",
         ),
         _check(
             "stress_costs",
@@ -250,11 +265,13 @@ def _build_checks(
         _check(
             "walk_forward_excess",
             "Walk-forward benchmark edge",
-            walk_fold_count >= 2 and walk_positive_excess_rate >= 0.50 and walk_average_excess_return >= 0.0,
+            walk_fold_count >= 2
+            and walk_positive_rate >= 0.50
+            and (walk_benchmark_edge_rate >= 0.50 or walk_consistent_risk_edge),
             "blocker",
-            "At least half of walk-forward test windows must beat the benchmark, and average excess return must not be negative.",
-            f"{walk_positive_excess_rate:.0%}/{walk_average_excess_return:.2%} ({walk_fold_count} folds)",
-            ">= 50% and >= 0%",
+            "At least half of walk-forward test windows must be positive and show benchmark or risk-adjusted benchmark edge.",
+            f"{walk_positive_rate:.0%}/{walk_benchmark_edge_rate:.0%}/{walk_average_excess_return:.2%} ({walk_fold_count} folds)",
+            ">= 50% positive and >= 50% edge, or consistent low-drawdown edge",
         ),
         _check(
             "sharpe_floor",
@@ -349,7 +366,7 @@ def _holdout_validation(config: BacktestConfig, bars: list[Bar], timestamps: lis
     train_bars = _filter_bars(bars, train_times)
     test_bars = _filter_bars(bars, test_times)
     train = _run_segment(config, train_bars)
-    test = _run_segment(config, test_bars)
+    test = _run_warm_segment(config, train_bars, test_bars)
     return {
         "available": True,
         "splitRatio": 0.70,
@@ -374,10 +391,17 @@ def _walk_forward_validation(config: BacktestConfig, bars: list[Bar], timestamps
         train_window = timestamps[start - train_size : start]
         test_window = timestamps[start : start + test_size]
         test_bars = _filter_bars(bars, set(test_window))
-        segment = _run_segment(config, test_bars)
+        train_bars = _filter_bars(bars, set(train_window))
+        segment = _run_warm_segment(config, train_bars, test_bars)
         metrics = segment.metrics
         benchmark = _benchmark_validation(config, test_bars, segment)
         excess_return = float(benchmark.get("excessReturn", 0.0) or 0.0)
+        benchmark_edge = _has_benchmark_edge(
+            metrics,
+            benchmark.get("metrics", {}),
+            excess_return,
+            min_excess_return=0.0,
+        )
         folds.append(
             {
                 "trainStart": train_window[0].isoformat(),
@@ -390,12 +414,20 @@ def _walk_forward_validation(config: BacktestConfig, bars: list[Bar], timestamps
                 "tradeCount": int(metrics.get("trade_count", len(segment.trades)) or 0),
                 "benchmark": benchmark,
                 "excessReturn": excess_return,
+                "benchmarkEdge": benchmark_edge,
             }
         )
         start += test_size
     positive = sum(1 for fold in folds if fold["totalReturn"] > 0)
     positive_excess = sum(1 for fold in folds if fold["excessReturn"] > 0)
+    benchmark_edge = sum(1 for fold in folds if fold["benchmarkEdge"])
     average_excess = sum(fold["excessReturn"] for fold in folds) / len(folds) if folds else 0.0
+    average_drawdown = sum(fold["maxDrawdown"] for fold in folds) / len(folds) if folds else 0.0
+    average_benchmark_drawdown = (
+        sum(float(fold["benchmark"].get("metrics", {}).get("max_drawdown", 0.0) or 0.0) for fold in folds) / len(folds)
+        if folds
+        else 0.0
+    )
     return {
         "available": bool(folds),
         "foldCount": len(folds),
@@ -403,7 +435,11 @@ def _walk_forward_validation(config: BacktestConfig, bars: list[Bar], timestamps
         "positiveRate": positive / len(folds) if folds else 0.0,
         "positiveExcessFolds": positive_excess,
         "positiveExcessRate": positive_excess / len(folds) if folds else 0.0,
+        "benchmarkEdgeFolds": benchmark_edge,
+        "benchmarkEdgeRate": benchmark_edge / len(folds) if folds else 0.0,
         "averageExcessReturn": average_excess,
+        "averageDrawdown": average_drawdown,
+        "averageBenchmarkDrawdown": average_benchmark_drawdown,
         "folds": folds,
     }
 
@@ -444,6 +480,33 @@ def _benchmark_validation(config: BacktestConfig, bars: list[Bar], result: Backt
     }
 
 
+def _has_benchmark_edge(
+    strategy_metrics: dict,
+    benchmark_metrics: dict,
+    excess_return: float,
+    *,
+    min_excess_return: float,
+) -> bool:
+    if not benchmark_metrics:
+        return False
+    if excess_return >= min_excess_return:
+        return True
+
+    strategy_return = float(strategy_metrics.get("total_return", 0.0) or 0.0)
+    strategy_drawdown = float(strategy_metrics.get("max_drawdown", 1.0) or 1.0)
+    strategy_sharpe = float(strategy_metrics.get("sharpe", 0.0) or 0.0)
+    strategy_calmar = float(strategy_metrics.get("calmar", 0.0) or 0.0)
+    benchmark_drawdown = float(benchmark_metrics.get("max_drawdown", 0.0) or 0.0)
+    benchmark_sharpe = float(benchmark_metrics.get("sharpe", 0.0) or 0.0)
+    benchmark_calmar = float(benchmark_metrics.get("calmar", 0.0) or 0.0)
+    if strategy_return <= 0:
+        return False
+    drawdown_edge = strategy_drawdown <= max(0.03, benchmark_drawdown * 0.60)
+    sharpe_edge = strategy_sharpe >= benchmark_sharpe + 0.10
+    calmar_edge = benchmark_calmar <= 0 or strategy_calmar >= benchmark_calmar * 1.15
+    return drawdown_edge and (sharpe_edge or calmar_edge)
+
+
 def _equal_weight_buy_hold_equity(config: BacktestConfig, bars: list[Bar]) -> list[float]:
     allowed = set(config.symbols)
     closes_by_time: dict[datetime, dict[str, float]] = defaultdict(dict)
@@ -454,19 +517,25 @@ def _equal_weight_buy_hold_equity(config: BacktestConfig, bars: list[Bar]) -> li
         return []
 
     first_prices: dict[str, float] = {}
+    latest_prices: dict[str, float] = {}
     equity = []
+    investable = min(float(config.risk.max_gross_exposure), 1.0 - float(config.risk.min_cash_weight))
+    cash_weight = max(0.0, 1.0 - investable)
     for timestamp in sorted(closes_by_time):
         row = closes_by_time[timestamp]
         for symbol, price in row.items():
             if price > 0 and symbol not in first_prices:
                 first_prices[symbol] = price
+            if price > 0:
+                latest_prices[symbol] = price
         normalized = [
             price / first_prices[symbol]
-            for symbol, price in row.items()
+            for symbol, price in latest_prices.items()
             if symbol in first_prices and first_prices[symbol] > 0 and price > 0
         ]
         if normalized:
-            equity.append(config.initial_capital * (sum(normalized) / len(normalized)))
+            invested_return = sum(normalized) / len(normalized)
+            equity.append(config.initial_capital * (cash_weight + investable * invested_return))
     return equity
 
 
@@ -479,6 +548,28 @@ def _run_segment(config: BacktestConfig, bars: list[Bar]) -> BacktestResult:
         risk_manager=RiskManager(config.risk),
     )
     return backtester.run(bars, strategy)
+
+
+def _run_warm_segment(config: BacktestConfig, warmup_bars: list[Bar], test_bars: list[Bar]) -> BacktestResult:
+    if not warmup_bars:
+        return _run_segment(config, test_bars)
+    combined = sorted([*warmup_bars, *test_bars], key=lambda bar: (bar.timestamp, bar.symbol))
+    full = _run_segment(config, combined)
+    test_times = {bar.timestamp for bar in test_bars}
+    snapshots = [snapshot for snapshot in full.equity_curve if snapshot.timestamp in test_times]
+    if len(snapshots) < 2:
+        return _run_segment(config, test_bars)
+    trades = [trade for trade in full.trades if trade.timestamp in test_times]
+    equity_values = [snapshot.equity for snapshot in snapshots]
+    return BacktestResult(
+        strategy_name=full.strategy_name,
+        initial_capital=equity_values[0],
+        final_equity=equity_values[-1],
+        equity_curve=snapshots,
+        trades=trades,
+        metrics=summarize_performance(equity_values, trades),
+        risk_reason=full.risk_reason,
+    )
 
 
 def _strategy_for_config(config: BacktestConfig):

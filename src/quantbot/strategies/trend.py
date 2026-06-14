@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from quantbot.indicators import ema, macd, returns, sma
+from quantbot.indicators import ema, macd, max_drawdown, returns, sma
 from quantbot.strategy_base import Strategy, StrategyContext, TargetWeights
 
 
@@ -214,6 +214,132 @@ class MomentumRotationStrategy(Strategy):
             return {symbol: 0.0 for symbol, _ in scores}
         per_asset = self.weight / len(winners)
         return {symbol: (per_asset if symbol in winners else 0.0) for symbol, _ in scores}
+
+
+@dataclass
+class AdaptiveMomentumStrategy(Strategy):
+    lookback: int = 126
+    short_lookback: int = 63
+    trend_window: int = 180
+    vol_window: int = 30
+    top_k: int = 4
+    gross_weight: float = 0.80
+    max_position_weight: float = 0.25
+    rebalance_every: int = 20
+    core_weight: float = 0.20
+    risk_off_weight: float = 0.45
+    core_symbols: tuple[str, ...] = ("SPY", "QQQ", "XLK", "SMH", "SCHD")
+    defensive_symbols: tuple[str, ...] = ("SPY", "QQQ", "SCHD", "TLT", "GLD")
+
+    name = "adaptive_momentum"
+    description = "Risk-aware momentum with trend, volatility, drawdown, and defensive rotation filters."
+
+    @property
+    def required_bars(self) -> int:
+        return max(self.lookback, self.short_lookback, self.trend_window, self.vol_window) + 1
+
+    def generate_targets(self, context: StrategyContext) -> TargetWeights:
+        if self.rebalance_every > 1 and context.step % self.rebalance_every != 0:
+            return {}
+
+        active = self._active_symbols(context)
+        if not active:
+            return {}
+
+        risk_on = self._market_risk_on(context, active)
+        rows = []
+        allowed_symbols = active if risk_on else [symbol for symbol in active if symbol in self.defensive_symbols]
+        for symbol in allowed_symbols:
+            bars = context.bars(symbol)
+            closes = [bar.close for bar in bars]
+            if len(closes) < self.required_bars:
+                continue
+            trend = sma(closes, self.trend_window)
+            if trend is None or trend <= 0:
+                continue
+            long_momentum = closes[-1] / closes[-self.lookback] - 1.0
+            short_momentum = closes[-1] / closes[-self.short_lookback] - 1.0
+            trend_gap = closes[-1] / trend - 1.0
+            recent_returns = returns(closes[-(self.vol_window + 1) :])
+            avg_abs_return = sum(abs(value) for value in recent_returns) / len(recent_returns) if recent_returns else 0.0
+            volatility_penalty = avg_abs_return * (252**0.5)
+            drawdown = max_drawdown(closes[-self.lookback :])
+            if long_momentum <= 0 or trend_gap <= -0.03:
+                continue
+            score = (
+                long_momentum * 0.58
+                + short_momentum * 0.28
+                + trend_gap * 0.30
+                - volatility_penalty * 0.18
+                - drawdown * 0.22
+            )
+            if score > 0:
+                rows.append((symbol, score))
+
+        core_targets = self._core_targets(context, active) if risk_on else {}
+        if not rows:
+            if core_targets:
+                return {symbol: core_targets.get(symbol, 0.0) for symbol in active}
+            return {symbol: 0.0 for symbol in active}
+
+        selected = sorted(rows, key=lambda item: item[1], reverse=True)[: max(1, int(self.top_k))]
+        total_score = sum(score for _, score in selected)
+        if total_score <= 0:
+            return {symbol: 0.0 for symbol in active}
+
+        gross_weight = self.gross_weight if risk_on else min(self.gross_weight, self.risk_off_weight)
+        targets = {symbol: core_targets.get(symbol, 0.0) for symbol in active}
+        remaining = max(0.0, gross_weight - sum(targets.values()))
+        tactical_budget = remaining
+        for symbol, score in selected:
+            if remaining <= 0:
+                break
+            existing = targets.get(symbol, 0.0)
+            target = min(self.max_position_weight - existing, tactical_budget * score / total_score, remaining)
+            if target <= 0:
+                continue
+            targets[symbol] = existing + target
+            remaining -= target
+        return targets
+
+    def _core_targets(self, context: StrategyContext, active: list[str]) -> TargetWeights:
+        candidates = []
+        for symbol in self.core_symbols:
+            if symbol not in active:
+                continue
+            closes = context.closes(symbol)
+            if len(closes) < max(self.short_lookback, self.trend_window) + 1:
+                continue
+            trend = sma(closes, self.trend_window)
+            if trend is None or trend <= 0:
+                continue
+            momentum = closes[-1] / closes[-self.short_lookback] - 1.0
+            if closes[-1] > trend and momentum > -0.03:
+                candidates.append(symbol)
+        if not candidates:
+            return {}
+        gross = min(self.core_weight, self.gross_weight)
+        per_symbol = min(self.max_position_weight, gross / len(candidates))
+        return {symbol: per_symbol for symbol in candidates}
+
+    def _market_risk_on(self, context: StrategyContext, active: list[str]) -> bool:
+        proxies = [symbol for symbol in ("SPY", "QQQ", "XLK", "005930.KS") if symbol in active]
+        if not proxies:
+            proxies = active[: min(3, len(active))]
+        votes = 0
+        observed = 0
+        for symbol in proxies:
+            closes = context.closes(symbol)
+            if len(closes) < max(self.short_lookback, self.trend_window) + 1:
+                continue
+            trend = sma(closes, self.trend_window)
+            if trend is None or trend <= 0:
+                continue
+            momentum = closes[-1] / closes[-self.short_lookback] - 1.0
+            observed += 1
+            if closes[-1] > trend and momentum > -0.02:
+                votes += 1
+        return observed == 0 or votes >= max(1, observed // 2 + 1)
 
 
 @dataclass

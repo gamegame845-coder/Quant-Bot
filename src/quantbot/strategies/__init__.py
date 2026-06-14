@@ -15,6 +15,7 @@ from quantbot.strategies.mean_reversion import (
 )
 from quantbot.strategies.ml import MlForecastStrategy
 from quantbot.strategies.trend import (
+    AdaptiveMomentumStrategy,
     BuyAndHoldStrategy,
     DonchianBreakoutStrategy,
     EmaCrossoverStrategy,
@@ -35,6 +36,7 @@ STRATEGIES = {
     VolatilityBreakoutStrategy.name: VolatilityBreakoutStrategy,
     TrendFollowingStrategy.name: TrendFollowingStrategy,
     MomentumRotationStrategy.name: MomentumRotationStrategy,
+    AdaptiveMomentumStrategy.name: AdaptiveMomentumStrategy,
     VolatilityScaledMomentumStrategy.name: VolatilityScaledMomentumStrategy,
     FactorBlendStrategy.name: FactorBlendStrategy,
     MlForecastStrategy.name: MlForecastStrategy,
@@ -68,6 +70,7 @@ __all__ = [
     "VolatilityBreakoutStrategy",
     "TrendFollowingStrategy",
     "MomentumRotationStrategy",
+    "AdaptiveMomentumStrategy",
     "VolatilityScaledMomentumStrategy",
     "FactorBlendStrategy",
     "MlForecastStrategy",
