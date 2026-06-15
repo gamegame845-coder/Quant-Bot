@@ -29,6 +29,7 @@ class RobustnessTests(unittest.TestCase):
         self.assertGreaterEqual(len(required), 3)
         self.assertGreaterEqual(report["summary"]["requiredScenarioCount"], 1)
         self.assertTrue(all("absolutePass" in row for row in report["scenarios"] if row["available"]))
+        self.assertTrue(all("benchmarkMetrics" in row for row in report["scenarios"] if row["available"]))
         self.assertGreaterEqual(len(report["recommendations"]), 1)
 
     def test_scenario_rows_are_trimmed_per_symbol_for_mixed_calendars(self):

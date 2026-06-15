@@ -124,6 +124,9 @@ def write_robustness_csv(robustness: dict, path: str | Path) -> None:
                 "total_return",
                 "max_drawdown",
                 "sharpe",
+                "benchmark_return",
+                "benchmark_drawdown",
+                "benchmark_sharpe",
                 "benchmark_excess_return",
                 "failed_blockers",
             ],
@@ -131,6 +134,7 @@ def write_robustness_csv(robustness: dict, path: str | Path) -> None:
         writer.writeheader()
         for row in robustness.get("scenarios", []):
             metrics = row.get("metrics", {})
+            benchmark_metrics = row.get("benchmarkMetrics", {})
             writer.writerow(
                 {
                     "name": row.get("name", ""),
@@ -144,6 +148,9 @@ def write_robustness_csv(robustness: dict, path: str | Path) -> None:
                     "total_return": metrics.get("total_return", ""),
                     "max_drawdown": metrics.get("max_drawdown", ""),
                     "sharpe": metrics.get("sharpe", ""),
+                    "benchmark_return": benchmark_metrics.get("total_return", ""),
+                    "benchmark_drawdown": benchmark_metrics.get("max_drawdown", ""),
+                    "benchmark_sharpe": benchmark_metrics.get("sharpe", ""),
                     "benchmark_excess_return": row.get("benchmarkExcessReturn", ""),
                     "failed_blockers": ";".join(row.get("failedBlockers", [])),
                 }

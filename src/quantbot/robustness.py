@@ -175,6 +175,7 @@ def _run_scenario(config: BacktestConfig, bars: list, scenario: RobustnessScenar
         "validationReady": bool(validation.get("readyForLive")),
         "validationScore": int(validation.get("score", 0) or 0),
         "failedBlockers": failed_blockers,
+        "benchmarkMetrics": _compact_metrics(benchmark_metrics),
         "benchmarkExcessReturn": benchmark_excess,
         "absolutePass": absolute_pass,
         "edgePass": edge_pass,
