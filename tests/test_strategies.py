@@ -198,6 +198,32 @@ class StrategyTests(unittest.TestCase):
         self.assertFalse(conservative._market_risk_on(context, symbols))
         self.assertTrue(relaxed._market_risk_on(context, symbols))
 
+    def test_adaptive_momentum_can_cap_defensive_tactical_weight_in_risk_on(self):
+        symbols = ["SPY", "QQQ", "XLK", "GLD", "MSFT", "NVDA"]
+        history = _trend_history(
+            symbols,
+            rows=280,
+            drifts={"SPY": 0.0016, "QQQ": 0.0017, "XLK": 0.0017, "GLD": 0.0030, "MSFT": 0.0018, "NVDA": 0.0019},
+        )
+        context = StrategyContext(
+            timestamp=max(values[-1].timestamp for values in history.values()),
+            step=280,
+            history=history,
+            positions={symbol: Position(symbol) for symbol in history},
+            cash=1_000,
+            equity=1_000,
+        )
+        baseline = create_strategy("adaptive_momentum", rebalance_every=1)
+        capped = create_strategy("adaptive_momentum", rebalance_every=1, risk_on_defensive_max_weight=0.10)
+
+        baseline_targets = baseline.generate_targets(context)
+        capped_targets = capped.generate_targets(context)
+
+        self.assertTrue(baseline._market_risk_on(context, symbols))
+        self.assertGreater(baseline_targets.get("GLD", 0.0), 0.10)
+        self.assertLessEqual(capped_targets.get("GLD", 0.0), 0.100001)
+        self.assertGreaterEqual(sum(capped_targets.values()), sum(baseline_targets.values()) - 0.05)
+
 
 def _trend_history(symbols: list[str], rows: int, drifts: dict[str, float] | None = None) -> dict[str, list[Bar]]:
     start = datetime(2024, 1, 1, tzinfo=UTC)

@@ -257,6 +257,7 @@ class AdaptiveMomentumStrategy(Strategy):
     range_position_weight: float = 0.00
     risk_on_vote_fraction: float = 0.60
     negative_vote_scale_fraction: float = 0.50
+    risk_on_defensive_max_weight: float = 0.12
     long_momentum_weight: float = 0.58
     short_momentum_weight: float = 0.28
     trend_gap_weight: float = 0.30
@@ -265,6 +266,7 @@ class AdaptiveMomentumStrategy(Strategy):
     core_symbols: tuple[str, ...] = ("SPY", "QQQ", "XLK", "SMH", "SCHD", "TLT", "GLD")
     defensive_symbols: tuple[str, ...] = ("SPY", "QQQ", "SCHD", "TLT", "GLD", "005930.KS", "000660.KS", "051910.KS")
     stabilizer_symbols: tuple[str, ...] = ("SPY", "VTI", "SCHD", "TLT", "GLD", "IEF", "SHY")
+    risk_on_defensive_symbols: tuple[str, ...] = ("SCHD", "TLT", "GLD", "IEF", "SHY")
 
     name = "adaptive_momentum"
     description = "Risk-aware momentum with trend, volatility, drawdown, and defensive rotation filters."
@@ -416,6 +418,8 @@ class AdaptiveMomentumStrategy(Strategy):
                         budget_weight=floor - current_gross,
                     ),
                 )
+        if risk_on:
+            targets = self._cap_risk_on_defensive_targets(context, active, targets, gross_weight)
         return targets
 
     def _core_targets(
@@ -454,6 +458,7 @@ class AdaptiveMomentumStrategy(Strategy):
         existing_targets: TargetWeights,
         gross_cap: float,
         budget_weight: float | None = None,
+        excluded_symbols: set[str] | None = None,
     ) -> TargetWeights:
         existing_gross = sum(existing_targets.values())
         requested_budget = self.breadth_core_weight if budget_weight is None else budget_weight
@@ -461,8 +466,11 @@ class AdaptiveMomentumStrategy(Strategy):
         if budget <= 0:
             return {}
 
+        excluded = excluded_symbols or set()
         candidates = []
         for symbol in active:
+            if symbol in excluded:
+                continue
             closes = context.closes(symbol)
             if len(closes) < max(self.lookback, self.short_lookback, self.trend_window) + 1:
                 continue
@@ -492,6 +500,38 @@ class AdaptiveMomentumStrategy(Strategy):
         for symbol, weight in overlay.items():
             targets[symbol] = min(self.max_position_weight, targets.get(symbol, 0.0) + weight)
         return targets
+
+    def _cap_risk_on_defensive_targets(
+        self,
+        context: StrategyContext,
+        active: list[str],
+        targets: TargetWeights,
+        gross_weight: float,
+    ) -> TargetWeights:
+        cap = max(0.0, min(self.max_position_weight, self.risk_on_defensive_max_weight))
+        if cap >= self.max_position_weight:
+            return targets
+        defensive = set(self.risk_on_defensive_symbols)
+        capped = dict(targets)
+        freed = 0.0
+        for symbol in defensive:
+            weight = capped.get(symbol, 0.0)
+            if weight > cap:
+                freed += weight - cap
+                capped[symbol] = cap
+        if freed <= 0:
+            return capped
+        return self._merge_targets(
+            capped,
+            self._breadth_core_targets(
+                context,
+                active,
+                capped,
+                gross_cap=gross_weight,
+                budget_weight=freed,
+                excluded_symbols=defensive,
+            ),
+        )
 
     def _market_risk_on(self, context: StrategyContext, active: list[str]) -> bool:
         proxies = [symbol for symbol in ("SPY", "QQQ", "XLK", "005930.KS") if symbol in active]
