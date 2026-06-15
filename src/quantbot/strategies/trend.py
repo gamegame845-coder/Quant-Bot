@@ -233,8 +233,8 @@ class AdaptiveMomentumStrategy(Strategy):
     breadth_core_weight: float = 0.30
     satellite_core_weight: float = 0.00
     participation_floor_weight: float = 0.55
-    anchored_risk_on_gross_weight: float = 0.84
-    anchored_risk_on_participation_floor_weight: float = 0.60
+    anchored_risk_on_gross_weight: float = 0.85
+    anchored_risk_on_participation_floor_weight: float = 0.65
     risk_off_weight: float = 0.45
     market_drawdown_window: int = 63
     stress_drawdown: float = 0.06
