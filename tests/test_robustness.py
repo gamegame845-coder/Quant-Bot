@@ -27,12 +27,15 @@ class RobustnessTests(unittest.TestCase):
         self.assertIn("edgeConfirmed", report)
         self.assertIn("edgeConfirmationMode", report)
         self.assertIn("summary", report)
+        self.assertIn("averageGrossExposure", report["summary"])
+        self.assertIn("averageInvestedRate", report["summary"])
         self.assertIn("returnEdgeConfirmed", report["summary"])
         self.assertIn("riskAdjustedEdgeConfirmed", report["summary"])
         self.assertGreaterEqual(len(required), 3)
         self.assertGreaterEqual(report["summary"]["requiredScenarioCount"], 1)
         self.assertTrue(all("absolutePass" in row for row in report["scenarios"] if row["available"]))
         self.assertTrue(all("benchmarkMetrics" in row for row in report["scenarios"] if row["available"]))
+        self.assertTrue(all("exposure" in row for row in report["scenarios"] if row["available"]))
         self.assertGreaterEqual(len(report["recommendations"]), 1)
 
     def test_scenario_rows_are_trimmed_per_symbol_for_mixed_calendars(self):

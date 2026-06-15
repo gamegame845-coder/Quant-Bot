@@ -36,6 +36,10 @@ def build_robustness_report(config: BacktestConfig, bars: list) -> dict:
     average_score = _average(row.get("validationScore", 0.0) for row in available)
     worst_drawdown = max((row["metrics"].get("max_drawdown", 0.0) for row in available), default=0.0)
     average_excess = _average(row.get("benchmarkExcessReturn", 0.0) for row in available)
+    average_gross_exposure = _average(row.get("exposure", {}).get("averageGrossExposure", 0.0) for row in available)
+    average_invested_rate = _average(row.get("exposure", {}).get("investedRate", 0.0) for row in available)
+    average_high_exposure_rate = _average(row.get("exposure", {}).get("highExposureRate", 0.0) for row in available)
+    average_low_exposure_rate = _average(row.get("exposure", {}).get("lowExposureRate", 0.0) for row in available)
     drawdown_limit = max(0.01, float(config.risk.max_drawdown_pct))
     ready_for_robust_paper = (
         len(required) >= 2
@@ -84,6 +88,10 @@ def build_robustness_report(config: BacktestConfig, bars: list) -> dict:
             "averageBenchmarkExcessReturn": average_excess,
             "worstDrawdown": worst_drawdown,
             "drawdownLimit": drawdown_limit,
+            "averageGrossExposure": average_gross_exposure,
+            "averageInvestedRate": average_invested_rate,
+            "averageHighExposureRate": average_high_exposure_rate,
+            "averageLowExposureRate": average_low_exposure_rate,
             "returnEdgeConfirmed": return_edge_confirmed,
             "riskAdjustedEdgeConfirmed": risk_adjusted_edge_confirmed,
         },
@@ -171,6 +179,7 @@ def _run_scenario(config: BacktestConfig, bars: list, scenario: RobustnessScenar
     result = _run_warm_backtest(scenario_config, warmup_bars, scenario_bars)
     validation = build_validation_report(scenario_config, scenario_bars, result)
     metrics = _compact_metrics(result.metrics)
+    exposure = _exposure_stats(result)
     failed_blockers = [
         check["key"]
         for check in validation.get("checks", [])
@@ -191,6 +200,7 @@ def _run_scenario(config: BacktestConfig, bars: list, scenario: RobustnessScenar
         "warmupRows": len({bar.timestamp for bar in warmup_bars}),
         "symbols": symbols,
         "metrics": metrics,
+        "exposure": exposure,
         "riskReason": result.risk_reason,
         "validationReady": bool(validation.get("readyForLive")),
         "validationScore": int(validation.get("score", 0) or 0),
@@ -326,6 +336,28 @@ def _compact_metrics(metrics: dict) -> dict:
         "turnover",
     ]
     return {key: float(metrics.get(key, 0.0) or 0.0) for key in keys}
+
+
+def _exposure_stats(result) -> dict:
+    snapshots = result.equity_curve
+    if not snapshots:
+        return {
+            "averageGrossExposure": 0.0,
+            "medianGrossExposure": 0.0,
+            "investedRate": 0.0,
+            "highExposureRate": 0.0,
+            "lowExposureRate": 0.0,
+        }
+    gross = [float(snapshot.gross_exposure or 0.0) for snapshot in snapshots]
+    ordered = sorted(gross)
+    count = len(gross)
+    return {
+        "averageGrossExposure": sum(gross) / count,
+        "medianGrossExposure": ordered[count // 2],
+        "investedRate": sum(1 for value in gross if value >= 0.05) / count,
+        "highExposureRate": sum(1 for value in gross if value >= 0.70) / count,
+        "lowExposureRate": sum(1 for value in gross if value < 0.20) / count,
+    }
 
 
 def _matching_symbols(symbols: tuple[str, ...], candidates: set[str]) -> tuple[str, ...]:

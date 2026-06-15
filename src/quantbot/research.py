@@ -52,6 +52,7 @@ class RobustnessSweepRow:
     average_return: float
     average_benchmark_excess_return: float
     worst_drawdown: float
+    average_gross_exposure: float
     ready_for_robust_paper: bool
     edge_confirmed: bool
     validation_ready_count: int
@@ -187,6 +188,7 @@ def _sweep_row(name: str, params: dict, report: dict, *, improved: bool) -> Robu
         average_return=float(summary.get("averageReturn", 0.0) or 0.0),
         average_benchmark_excess_return=float(summary.get("averageBenchmarkExcessReturn", 0.0) or 0.0),
         worst_drawdown=float(summary.get("worstDrawdown", 0.0) or 0.0),
+        average_gross_exposure=float(summary.get("averageGrossExposure", 0.0) or 0.0),
         ready_for_robust_paper=bool(report.get("readyForRobustPaper")),
         edge_confirmed=bool(report.get("edgeConfirmed")),
         validation_ready_count=validation_ready_count,

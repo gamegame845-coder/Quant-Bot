@@ -103,6 +103,7 @@ class OperationalLayerTests(unittest.TestCase):
         self.assertEqual([row.name for row in rows], ["baseline", "slower"])
         self.assertIsInstance(rows[1].improved, bool)
         self.assertIn("slow", rows[1].params)
+        self.assertGreaterEqual(rows[0].average_gross_exposure, 0.0)
 
     def test_portfolio_optimizers_return_capped_weights(self):
         bars = SyntheticDataSource(rows=120).fetch(["AAPL", "MSFT", "SPY"])

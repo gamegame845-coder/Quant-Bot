@@ -164,7 +164,7 @@ def _run_robust_sweep(config: BacktestConfig, raw_candidates: list[str], output_
         print(
             f"{label:8} {row.name:20} score={row.score:3d} edge={row.edge_pass_rate:.0%} "
             f"avgEx={row.average_benchmark_excess_return:.3f} ready={row.validation_ready_count} "
-            f"fails={row.failed_blocker_count}"
+            f"fails={row.failed_blocker_count} gross={row.average_gross_exposure:.0%}"
         )
     if quality.rejected_rows:
         print(f"Data quality: rejected_rows={quality.rejected_rows}")
