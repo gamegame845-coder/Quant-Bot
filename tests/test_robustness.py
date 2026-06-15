@@ -36,6 +36,13 @@ class RobustnessTests(unittest.TestCase):
         self.assertTrue(all("absolutePass" in row for row in report["scenarios"] if row["available"]))
         self.assertTrue(all("benchmarkMetrics" in row for row in report["scenarios"] if row["available"]))
         self.assertTrue(all("exposure" in row for row in report["scenarios"] if row["available"]))
+        self.assertTrue(all("validationDiagnostics" in row for row in report["scenarios"] if row["available"]))
+        diagnostics = required[0]["validationDiagnostics"]
+        self.assertIn("holdout", diagnostics)
+        self.assertIn("walkForward", diagnostics)
+        self.assertIn("benchmarkExcessReturn", diagnostics["holdout"])
+        self.assertIn("benchmarkEdgeRate", diagnostics["walkForward"])
+        self.assertIn("folds", diagnostics["walkForward"])
         self.assertGreaterEqual(len(report["recommendations"]), 1)
 
     def test_scenario_rows_are_trimmed_per_symbol_for_mixed_calendars(self):

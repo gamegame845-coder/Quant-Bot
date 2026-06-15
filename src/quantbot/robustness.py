@@ -205,6 +205,7 @@ def _run_scenario(config: BacktestConfig, bars: list, scenario: RobustnessScenar
         "validationReady": bool(validation.get("readyForLive")),
         "validationScore": int(validation.get("score", 0) or 0),
         "failedBlockers": failed_blockers,
+        "validationDiagnostics": _validation_diagnostics(validation),
         "benchmarkMetrics": _compact_metrics(benchmark_metrics),
         "benchmarkExcessReturn": benchmark_excess,
         "absolutePass": absolute_pass,
@@ -338,6 +339,63 @@ def _compact_metrics(metrics: dict) -> dict:
     return {key: float(metrics.get(key, 0.0) or 0.0) for key in keys}
 
 
+def _validation_diagnostics(validation: dict) -> dict:
+    holdout_test = validation.get("holdout", {}).get("test", {})
+    holdout_metrics = holdout_test.get("metrics", {})
+    holdout_benchmark = holdout_test.get("benchmark", {})
+    holdout_benchmark_metrics = holdout_benchmark.get("metrics", {})
+    walk_forward = validation.get("walkForward", {})
+    failed_blockers = [
+        {
+            "key": check.get("key", ""),
+            "value": check.get("value", ""),
+            "threshold": check.get("threshold", ""),
+        }
+        for check in validation.get("checks", [])
+        if check.get("severity") == "blocker" and not check.get("passed")
+    ]
+    folds = []
+    for fold in walk_forward.get("folds", []):
+        benchmark = fold.get("benchmark", {})
+        benchmark_metrics = benchmark.get("metrics", {})
+        folds.append(
+            {
+                "testStart": fold.get("testStart", ""),
+                "testEnd": fold.get("testEnd", ""),
+                "totalReturn": float(fold.get("totalReturn", 0.0) or 0.0),
+                "benchmarkReturn": float(benchmark_metrics.get("total_return", 0.0) or 0.0),
+                "excessReturn": float(fold.get("excessReturn", 0.0) or 0.0),
+                "maxDrawdown": float(fold.get("maxDrawdown", 0.0) or 0.0),
+                "benchmarkDrawdown": float(benchmark_metrics.get("max_drawdown", 0.0) or 0.0),
+                "sharpe": float(fold.get("sharpe", 0.0) or 0.0),
+                "benchmarkSharpe": float(benchmark_metrics.get("sharpe", 0.0) or 0.0),
+                "benchmarkEdge": bool(fold.get("benchmarkEdge", False)),
+            }
+        )
+    return {
+        "failedBlockerDetails": failed_blockers,
+        "holdout": {
+            "totalReturn": float(holdout_metrics.get("total_return", 0.0) or 0.0),
+            "benchmarkReturn": float(holdout_benchmark_metrics.get("total_return", 0.0) or 0.0),
+            "benchmarkExcessReturn": float(holdout_benchmark.get("excessReturn", 0.0) or 0.0),
+            "maxDrawdown": float(holdout_metrics.get("max_drawdown", 0.0) or 0.0),
+            "benchmarkDrawdown": float(holdout_benchmark_metrics.get("max_drawdown", 0.0) or 0.0),
+            "sharpe": float(holdout_metrics.get("sharpe", 0.0) or 0.0),
+            "benchmarkSharpe": float(holdout_benchmark_metrics.get("sharpe", 0.0) or 0.0),
+        },
+        "walkForward": {
+            "foldCount": int(walk_forward.get("foldCount", 0) or 0),
+            "positiveRate": float(walk_forward.get("positiveRate", 0.0) or 0.0),
+            "positiveExcessRate": float(walk_forward.get("positiveExcessRate", 0.0) or 0.0),
+            "benchmarkEdgeRate": float(walk_forward.get("benchmarkEdgeRate", 0.0) or 0.0),
+            "averageExcessReturn": float(walk_forward.get("averageExcessReturn", 0.0) or 0.0),
+            "averageDrawdown": float(walk_forward.get("averageDrawdown", 0.0) or 0.0),
+            "averageBenchmarkDrawdown": float(walk_forward.get("averageBenchmarkDrawdown", 0.0) or 0.0),
+            "folds": folds,
+        },
+    }
+
+
 def _exposure_stats(result) -> dict:
     snapshots = result.equity_curve
     if not snapshots:
@@ -419,6 +477,11 @@ def _recommendations(
         for row in rows
         if row.get("required") and row.get("available") and not row.get("passed")
     ]
+    weak_required = [
+        row
+        for row in rows
+        if row.get("required") and row.get("available") and row.get("failedBlockers")
+    ]
     weak_subuniverses = [
         row
         for row in rows
@@ -428,6 +491,25 @@ def _recommendations(
     if failed:
         names = ", ".join(row["name"] for row in failed[:4])
         notes.append(f"Required scenarios need improvement before paper scale-up: {names}.")
+    if weak_required:
+        names = ", ".join(row["name"] for row in weak_required[:4])
+        notes.append(f"Required scenarios still have benchmark blockers to reduce: {names}.")
+        benchmark_gap_notes = []
+        for row in weak_required[:3]:
+            diagnostics = row.get("validationDiagnostics", {})
+            holdout = diagnostics.get("holdout", {})
+            walk_forward = diagnostics.get("walkForward", {})
+            if "holdout_benchmark_outperformance" in row.get("failedBlockers", []):
+                benchmark_gap_notes.append(
+                    f"{row['name']} holdout excess {float(holdout.get('benchmarkExcessReturn', 0.0) or 0.0):.2%}"
+                )
+            if "walk_forward_excess" in row.get("failedBlockers", []):
+                benchmark_gap_notes.append(
+                    f"{row['name']} walk edge {float(walk_forward.get('benchmarkEdgeRate', 0.0) or 0.0):.0%}, "
+                    f"avg excess {float(walk_forward.get('averageExcessReturn', 0.0) or 0.0):.2%}"
+                )
+        if benchmark_gap_notes:
+            notes.append("Benchmark gap diagnostics: " + "; ".join(benchmark_gap_notes) + ".")
     if weak_subuniverses:
         names = ", ".join(row["name"] for row in weak_subuniverses[:4])
         notes.append(

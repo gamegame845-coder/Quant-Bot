@@ -128,6 +128,9 @@ def write_robustness_csv(robustness: dict, path: str | Path) -> None:
                 "benchmark_drawdown",
                 "benchmark_sharpe",
                 "benchmark_excess_return",
+                "holdout_benchmark_excess_return",
+                "walk_forward_edge_rate",
+                "walk_forward_average_excess_return",
                 "failed_blockers",
             ],
         )
@@ -135,6 +138,9 @@ def write_robustness_csv(robustness: dict, path: str | Path) -> None:
         for row in robustness.get("scenarios", []):
             metrics = row.get("metrics", {})
             benchmark_metrics = row.get("benchmarkMetrics", {})
+            diagnostics = row.get("validationDiagnostics", {})
+            holdout = diagnostics.get("holdout", {})
+            walk_forward = diagnostics.get("walkForward", {})
             writer.writerow(
                 {
                     "name": row.get("name", ""),
@@ -152,6 +158,9 @@ def write_robustness_csv(robustness: dict, path: str | Path) -> None:
                     "benchmark_drawdown": benchmark_metrics.get("max_drawdown", ""),
                     "benchmark_sharpe": benchmark_metrics.get("sharpe", ""),
                     "benchmark_excess_return": row.get("benchmarkExcessReturn", ""),
+                    "holdout_benchmark_excess_return": holdout.get("benchmarkExcessReturn", ""),
+                    "walk_forward_edge_rate": walk_forward.get("benchmarkEdgeRate", ""),
+                    "walk_forward_average_excess_return": walk_forward.get("averageExcessReturn", ""),
                     "failed_blockers": ";".join(row.get("failedBlockers", [])),
                 }
             )
@@ -246,6 +255,9 @@ def render_robustness_html(robustness: dict | None) -> str:
     rows = []
     for scenario in robustness.get("scenarios", []):
         metrics = scenario.get("metrics", {})
+        diagnostics = scenario.get("validationDiagnostics", {})
+        holdout = diagnostics.get("holdout", {})
+        walk_forward = diagnostics.get("walkForward", {})
         passed = "pass" if scenario.get("passed") else "hold"
         passed_class = "ok" if scenario.get("passed") else "fail"
         rows.append(
@@ -256,6 +268,8 @@ def render_robustness_html(robustness: dict | None) -> str:
             f"<td>{float(metrics.get('total_return', 0.0) or 0.0):.2%}</td>"
             f"<td>{float(metrics.get('max_drawdown', 0.0) or 0.0):.2%}</td>"
             f"<td>{float(metrics.get('sharpe', 0.0) or 0.0):.2f}</td>"
+            f"<td>{float(holdout.get('benchmarkExcessReturn', 0.0) or 0.0):.2%}</td>"
+            f"<td>{float(walk_forward.get('benchmarkEdgeRate', 0.0) or 0.0):.0%}</td>"
             f"<td>{escape(', '.join(scenario.get('failedBlockers', [])))}</td>"
             "</tr>"
         )
@@ -271,7 +285,8 @@ def render_robustness_html(robustness: dict | None) -> str:
     <thead>
       <tr>
         <th>Scenario</th><th>Status</th><th>Rows</th><th>Return</th>
-        <th>Drawdown</th><th>Sharpe</th><th>Failed Gates</th>
+        <th>Drawdown</th><th>Sharpe</th><th>Holdout Excess</th>
+        <th>Walk Edge</th><th>Failed Gates</th>
       </tr>
     </thead>
     <tbody>{''.join(rows)}</tbody>
