@@ -230,6 +230,7 @@ class AdaptiveMomentumStrategy(Strategy):
     max_position_weight: float = 0.25
     rebalance_every: int = 20
     core_weight: float = 0.20
+    breadth_core_weight: float = 0.20
     risk_off_weight: float = 0.45
     market_drawdown_window: int = 63
     stress_drawdown: float = 0.06
@@ -332,6 +333,11 @@ class AdaptiveMomentumStrategy(Strategy):
             base_gross *= self.unanchored_gross_scale
         gross_weight = base_gross * exposure_scale
         core_targets = self._core_targets(context, active, gross_cap=gross_weight) if risk_on else {}
+        if risk_on and self.breadth_core_weight > 0 and not core_targets:
+            core_targets = self._merge_targets(
+                core_targets,
+                self._breadth_core_targets(context, active, core_targets, gross_cap=gross_weight),
+            )
         if not rows:
             if core_targets:
                 return {symbol: core_targets.get(symbol, 0.0) for symbol in active}
@@ -385,6 +391,50 @@ class AdaptiveMomentumStrategy(Strategy):
         )
         per_symbol = min(self.max_position_weight, gross / len(candidates))
         return {symbol: per_symbol for symbol in candidates}
+
+    def _breadth_core_targets(
+        self,
+        context: StrategyContext,
+        active: list[str],
+        existing_targets: TargetWeights,
+        gross_cap: float,
+    ) -> TargetWeights:
+        existing_gross = sum(existing_targets.values())
+        budget = min(max(0.0, self.breadth_core_weight), max(0.0, gross_cap - existing_gross))
+        if budget <= 0:
+            return {}
+
+        candidates = []
+        for symbol in active:
+            closes = context.closes(symbol)
+            if len(closes) < max(self.lookback, self.short_lookback, self.trend_window) + 1:
+                continue
+            trend = sma(closes, self.trend_window)
+            if trend is None or trend <= 0:
+                continue
+            long_momentum = closes[-1] / closes[-self.lookback] - 1.0
+            short_momentum = closes[-1] / closes[-self.short_lookback] - 1.0
+            if closes[-1] <= trend or long_momentum <= 0 or short_momentum <= -0.02:
+                continue
+            candidates.append((symbol, long_momentum + short_momentum * 0.50))
+        if not candidates:
+            return {}
+
+        selected = [symbol for symbol, _ in sorted(candidates, key=lambda item: item[1], reverse=True)[: max(1, int(self.top_k * 2))]]
+        per_symbol = budget / len(selected)
+        targets = {}
+        for symbol in selected:
+            room = max(0.0, self.max_position_weight - existing_targets.get(symbol, 0.0))
+            target = min(room, per_symbol)
+            if target > 0:
+                targets[symbol] = target
+        return targets
+
+    def _merge_targets(self, base: TargetWeights, overlay: TargetWeights) -> TargetWeights:
+        targets = dict(base)
+        for symbol, weight in overlay.items():
+            targets[symbol] = min(self.max_position_weight, targets.get(symbol, 0.0) + weight)
+        return targets
 
     def _market_risk_on(self, context: StrategyContext, active: list[str]) -> bool:
         proxies = [symbol for symbol in ("SPY", "QQQ", "XLK", "005930.KS") if symbol in active]

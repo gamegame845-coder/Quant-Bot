@@ -1,7 +1,8 @@
 import unittest
+from datetime import UTC, datetime, timedelta
 
 from quantbot.data import SyntheticDataSource
-from quantbot.models import Position
+from quantbot.models import Bar, Position
 from quantbot.strategies import STRATEGIES, create_strategy
 from quantbot.strategy_base import StrategyContext
 
@@ -67,6 +68,71 @@ class StrategyTests(unittest.TestCase):
         targets = strategy.generate_targets(rebalance)
         self.assertLessEqual(sum(targets.values()), 0.800001)
         self.assertTrue(all(value <= 0.250001 for value in targets.values()))
+
+    def test_adaptive_momentum_uses_breadth_core_without_etf_core(self):
+        symbols = ["000660.KS", "005930.KS", "035420.KS", "035720.KS", "051910.KS"]
+        history = _trend_history(symbols, rows=280)
+        context = StrategyContext(
+            timestamp=max(values[-1].timestamp for values in history.values()),
+            step=280,
+            history=history,
+            positions={symbol: Position(symbol) for symbol in history},
+            cash=1_000,
+            equity=1_000,
+        )
+        strategy = create_strategy(
+            "adaptive_momentum",
+            rebalance_every=1,
+            breadth_core_weight=0.20,
+        )
+        targets = strategy._breadth_core_targets(context, symbols, {}, gross_cap=0.48)
+        self.assertGreater(sum(targets.values()), 0.0)
+        self.assertLessEqual(sum(targets.values()), 0.200001)
+        self.assertTrue(set(targets).issubset(set(symbols)))
+
+    def test_adaptive_momentum_keeps_existing_etf_core_before_breadth_core(self):
+        symbols = ["SPY", "QQQ", "XLK", "AAPL"]
+        history = _trend_history(symbols, rows=280)
+        context = StrategyContext(
+            timestamp=max(values[-1].timestamp for values in history.values()),
+            step=280,
+            history=history,
+            positions={symbol: Position(symbol) for symbol in history},
+            cash=1_000,
+            equity=1_000,
+        )
+        strategy = create_strategy(
+            "adaptive_momentum",
+            rebalance_every=1,
+            breadth_core_weight=0.20,
+        )
+        core_targets = strategy._core_targets(context, symbols, gross_cap=0.80)
+        self.assertGreater(sum(core_targets.values()), 0.0)
+        self.assertNotIn("AAPL", core_targets)
+
+
+def _trend_history(symbols: list[str], rows: int) -> dict[str, list[Bar]]:
+    start = datetime(2024, 1, 1, tzinfo=UTC)
+    history: dict[str, list[Bar]] = {}
+    for index, symbol in enumerate(symbols):
+        series = []
+        base = 100.0 + index * 5.0
+        drift = 0.0015 + index * 0.0002
+        for row in range(rows):
+            close = base * ((1.0 + drift) ** row)
+            series.append(
+                Bar(
+                    timestamp=start + timedelta(days=row),
+                    symbol=symbol,
+                    open=close * 0.999,
+                    high=close * 1.004,
+                    low=close * 0.996,
+                    close=close,
+                    volume=1_000_000,
+                )
+            )
+        history[symbol] = series
+    return history
 
 
 if __name__ == "__main__":
