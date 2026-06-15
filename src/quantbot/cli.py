@@ -1,12 +1,16 @@
 from __future__ import annotations
 
 import argparse
+from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
+import json
+from pathlib import Path
 
 from quantbot.backtester import Backtester
 from quantbot.config import BacktestConfig, load_backtest_config
 from quantbot.data import CcxtOhlcvSource, CsvDataSource, SyntheticDataSource, YahooFinanceSource, clean_bars
 from quantbot.execution import PaperBroker, TradingRunner
+from quantbot.research import robustness_parameter_sweep
 from quantbot.reporting import write_result
 from quantbot.risk import RiskManager
 from quantbot.robustness import build_robustness_report
@@ -31,6 +35,19 @@ def main() -> None:
     backtest.add_argument("--rows", type=int, default=400)
     backtest.add_argument("--csv-path")
     backtest.add_argument("--out", default="reports/backtest")
+
+    robust_sweep = subparsers.add_parser("robust-sweep", help="Compare robust validation candidates against a baseline")
+    robust_sweep.add_argument("--source", choices=["synthetic", "csv", "yahoo", "ccxt"], default="synthetic")
+    robust_sweep.add_argument("--symbols", nargs="+", default=["SPY", "QQQ"])
+    robust_sweep.add_argument("--strategy", choices=sorted(STRATEGIES), default="adaptive_momentum")
+    robust_sweep.add_argument("--param", action="append", default=[], help="Baseline strategy parameter as key=value")
+    robust_sweep.add_argument("--candidate", action="append", default=[], help="Candidate as name:key=value,key=value")
+    robust_sweep.add_argument("--capital", type=float, default=1_000.0)
+    robust_sweep.add_argument("--fee-bps", type=float, default=10.0)
+    robust_sweep.add_argument("--slippage-bps", type=float, default=5.0)
+    robust_sweep.add_argument("--rows", type=int, default=400)
+    robust_sweep.add_argument("--csv-path")
+    robust_sweep.add_argument("--out", default="reports/robust_sweep.json")
 
     run_config = subparsers.add_parser("run-config", help="Run a TOML backtest config")
     run_config.add_argument("path")
@@ -60,6 +77,19 @@ def main() -> None:
             rows=args.rows,
         )
         _run_backtest(config, args.out)
+    elif args.command == "robust-sweep":
+        config = BacktestConfig(
+            source=args.source,
+            symbols=args.symbols,
+            strategy=args.strategy,
+            strategy_params=_parse_params(args.param),
+            initial_capital=args.capital,
+            fee_bps=args.fee_bps,
+            slippage_bps=args.slippage_bps,
+            csv_path=args.csv_path,
+            rows=args.rows,
+        )
+        _run_robust_sweep(config, args.candidate, args.out)
     elif args.command == "run-config":
         _run_backtest(load_backtest_config(args.path), args.out)
     elif args.command == "paper-plan":
@@ -110,6 +140,35 @@ def _run_backtest(config: BacktestConfig, output_prefix: str) -> None:
     print("Reports:")
     for report_type, path in paths.items():
         print(f"  {report_type}: {path}")
+
+
+def _run_robust_sweep(config: BacktestConfig, raw_candidates: list[str], output_path: str) -> None:
+    data_source = _build_data_source(config)
+    bars = data_source.fetch(config.symbols)
+    bars, quality = clean_bars(bars)
+    bars = _trim_bars_to_recent_rows(bars, config.rows)
+    candidates = [_parse_candidate(item) for item in raw_candidates] or _default_robustness_candidates(config.strategy)
+    rows = robustness_parameter_sweep(config, bars, candidates)
+    payload = {
+        "strategy": config.strategy,
+        "symbols": config.symbols,
+        "rows": [asdict(row) for row in rows],
+        "improved": [asdict(row) for row in rows if row.improved],
+    }
+    path = Path(output_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+    print(f"Robust sweep: {len(rows) - 1} candidate(s)")
+    for row in rows:
+        label = "IMPROVED" if row.improved else "baseline" if row.name == "baseline" else "hold"
+        print(
+            f"{label:8} {row.name:20} score={row.score:3d} edge={row.edge_pass_rate:.0%} "
+            f"avgEx={row.average_benchmark_excess_return:.3f} ready={row.validation_ready_count} "
+            f"fails={row.failed_blocker_count}"
+        )
+    if quality.rejected_rows:
+        print(f"Data quality: rejected_rows={quality.rejected_rows}")
+    print(f"Saved sweep: {path}")
 
 
 def _run_paper_plan(config: BacktestConfig, state_path: str) -> None:
@@ -181,6 +240,39 @@ def _parse_params(raw_params: list[str]) -> dict:
         key, raw_value = item.split("=", 1)
         params[key] = _coerce_value(raw_value)
     return params
+
+
+def _parse_candidate(raw: str) -> tuple[str, dict]:
+    if ":" in raw:
+        name, raw_params = raw.split(":", 1)
+        name = name.strip() or "candidate"
+    else:
+        name = raw.replace(",", "_").replace("=", "_") or "candidate"
+        raw_params = raw
+    params = {}
+    for item in raw_params.split(","):
+        item = item.strip()
+        if not item:
+            continue
+        if "=" not in item:
+            raise ValueError(f"Invalid candidate parameter '{item}'. Expected key=value.")
+        key, raw_value = item.split("=", 1)
+        params[key.strip()] = _coerce_value(raw_value.strip())
+    return name, params
+
+
+def _default_robustness_candidates(strategy: str) -> list[tuple[str, dict]]:
+    if strategy != "adaptive_momentum":
+        return []
+    return [
+        ("satellite_03", {"satellite_core_weight": 0.03}),
+        ("satellite_05", {"satellite_core_weight": 0.05}),
+        ("allocation_100", {"allocation_power": 1.00}),
+        ("allocation_150", {"allocation_power": 1.50}),
+        ("breadth_30", {"breadth_core_weight": 0.30}),
+        ("top3", {"top_k": 3}),
+        ("leader_210", {"leader_lookback": 210}),
+    ]
 
 
 def _coerce_value(value: str):

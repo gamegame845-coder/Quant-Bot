@@ -231,18 +231,19 @@ class AdaptiveMomentumStrategy(Strategy):
     rebalance_every: int = 20
     core_weight: float = 0.20
     breadth_core_weight: float = 0.25
+    satellite_core_weight: float = 0.00
     risk_off_weight: float = 0.45
     market_drawdown_window: int = 63
     stress_drawdown: float = 0.06
     stress_volatility: float = 0.25
-    minimum_score: float = 0.02
+    minimum_score: float = 0.03
     unanchored_gross_scale: float = 0.60
     unanchored_minimum_score: float = 0.08
     unanchored_minimum_momentum: float = 0.03
     relative_strength_floor: float = -0.02
     quality_sharpe_floor: float = -0.10
     max_entry_drawdown: float = 0.12
-    allocation_power: float = 1.00
+    allocation_power: float = 1.30
     leader_momentum_weight: float = 0.30
     leader_relative_weight: float = 0.10
     core_symbols: tuple[str, ...] = ("SPY", "QQQ", "XLK", "SMH", "SCHD")
@@ -333,10 +334,21 @@ class AdaptiveMomentumStrategy(Strategy):
             base_gross *= self.unanchored_gross_scale
         gross_weight = base_gross * exposure_scale
         core_targets = self._core_targets(context, active, gross_cap=gross_weight) if risk_on else {}
-        if risk_on and self.breadth_core_weight > 0 and not core_targets:
+        if risk_on and not core_targets and self.breadth_core_weight > 0:
             core_targets = self._merge_targets(
                 core_targets,
                 self._breadth_core_targets(context, active, core_targets, gross_cap=gross_weight),
+            )
+        elif risk_on and core_targets and self.satellite_core_weight > 0:
+            core_targets = self._merge_targets(
+                core_targets,
+                self._breadth_core_targets(
+                    context,
+                    active,
+                    core_targets,
+                    gross_cap=gross_weight,
+                    budget_weight=self.satellite_core_weight,
+                ),
             )
         if not rows:
             if core_targets:
@@ -398,9 +410,11 @@ class AdaptiveMomentumStrategy(Strategy):
         active: list[str],
         existing_targets: TargetWeights,
         gross_cap: float,
+        budget_weight: float | None = None,
     ) -> TargetWeights:
         existing_gross = sum(existing_targets.values())
-        budget = min(max(0.0, self.breadth_core_weight), max(0.0, gross_cap - existing_gross))
+        requested_budget = self.breadth_core_weight if budget_weight is None else budget_weight
+        budget = min(max(0.0, requested_budget), max(0.0, gross_cap - existing_gross))
         if budget <= 0:
             return {}
 

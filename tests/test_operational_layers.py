@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from quantbot.accounting import AccountLedger
+from quantbot.config import BacktestConfig
 from quantbot.data import CorporateAction, SyntheticDataSource, adjust_for_splits, clean_bars, dividend_events
 from quantbot.execution import (
     OrderBook,
@@ -23,7 +24,7 @@ from quantbot.execution import (
 )
 from quantbot.models import AssetClass, Bar, OrderSide, Trade
 from quantbot.portfolio import cvar_weights, mean_variance_weights, risk_parity_weights
-from quantbot.research import factor_scores, optimize_parameters, walk_forward
+from quantbot.research import factor_scores, optimize_parameters, robustness_parameter_sweep, walk_forward
 from quantbot.storage import SQLiteStore
 from quantbot.streaming import PollingMarketStream
 from quantbot.strategies import create_strategy
@@ -86,6 +87,22 @@ class OperationalLayerTests(unittest.TestCase):
         self.assertGreaterEqual(len(folds), 1)
         ml_targets = create_strategy("ml_forecast", lookback=80, horizon=5, top_k=2).generate_targets(_context_from_bars(bars))
         self.assertLessEqual(len([value for value in ml_targets.values() if value > 0]), 2)
+
+    def test_robustness_parameter_sweep_compares_candidates(self):
+        symbols = ["AAPL", "MSFT", "NVDA", "SPY"]
+        bars = SyntheticDataSource(rows=260).fetch(symbols)
+        config = BacktestConfig(
+            source="synthetic",
+            symbols=symbols,
+            strategy="sma_crossover",
+            strategy_params={"fast": 5, "slow": 20, "weight": 0.8},
+            rows=220,
+        )
+        rows = robustness_parameter_sweep(config, bars, [("slower", {"slow": 30})])
+
+        self.assertEqual([row.name for row in rows], ["baseline", "slower"])
+        self.assertIsInstance(rows[1].improved, bool)
+        self.assertIn("slow", rows[1].params)
 
     def test_portfolio_optimizers_return_capped_weights(self):
         bars = SyntheticDataSource(rows=120).fetch(["AAPL", "MSFT", "SPY"])

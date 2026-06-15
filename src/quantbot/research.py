@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import itertools
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from statistics import mean, pstdev
 
 from quantbot.backtester import BacktestResult, Backtester
+from quantbot.config import BacktestConfig
 from quantbot.indicators import realized_volatility, returns, sma
 from quantbot.models import Bar
+from quantbot.robustness import build_robustness_report
 from quantbot.strategies import create_strategy
 
 
@@ -39,6 +41,22 @@ class WalkForwardFold:
     train_score: float
     test_return: float
     test_drawdown: float
+
+
+@dataclass(frozen=True)
+class RobustnessSweepRow:
+    name: str
+    params: dict
+    score: int
+    edge_pass_rate: float
+    average_return: float
+    average_benchmark_excess_return: float
+    worst_drawdown: float
+    ready_for_robust_paper: bool
+    edge_confirmed: bool
+    validation_ready_count: int
+    failed_blocker_count: int
+    improved: bool
 
 
 def factor_scores(
@@ -101,6 +119,29 @@ def parameter_grid(grid: dict[str, list]) -> list[dict]:
     return [dict(zip(keys, values, strict=True)) for values in itertools.product(*(grid[key] for key in keys))]
 
 
+def robustness_parameter_sweep(
+    config: BacktestConfig,
+    bars: list[Bar],
+    candidates: list[tuple[str, dict]],
+) -> list[RobustnessSweepRow]:
+    baseline_report = build_robustness_report(config, bars)
+    baseline = _sweep_row("baseline", dict(config.strategy_params), baseline_report, improved=False)
+    rows = [baseline]
+    for name, params in candidates:
+        candidate_params = dict(config.strategy_params)
+        candidate_params.update(params)
+        candidate_config = replace(config, strategy_params=candidate_params)
+        report = build_robustness_report(candidate_config, bars)
+        row = _sweep_row(
+            name,
+            candidate_params,
+            report,
+            improved=_is_robustness_improvement(report, baseline_report),
+        )
+        rows.append(row)
+    return rows
+
+
 def optimize_parameters(
     bars: list[Bar],
     strategy_name: str,
@@ -131,6 +172,71 @@ def optimize_parameters(
     if not results:
         raise ValueError("grid produced no parameter sets")
     return max(results, key=lambda item: item.score)
+
+
+def _sweep_row(name: str, params: dict, report: dict, *, improved: bool) -> RobustnessSweepRow:
+    summary = report.get("summary", {})
+    scenarios = [row for row in report.get("scenarios", []) if row.get("available")]
+    validation_ready_count = sum(1 for row in scenarios if row.get("validationReady"))
+    failed_blocker_count = sum(len(row.get("failedBlockers", [])) for row in scenarios)
+    return RobustnessSweepRow(
+        name=name,
+        params=params,
+        score=int(report.get("score", 0) or 0),
+        edge_pass_rate=float(summary.get("edgePassRate", 0.0) or 0.0),
+        average_return=float(summary.get("averageReturn", 0.0) or 0.0),
+        average_benchmark_excess_return=float(summary.get("averageBenchmarkExcessReturn", 0.0) or 0.0),
+        worst_drawdown=float(summary.get("worstDrawdown", 0.0) or 0.0),
+        ready_for_robust_paper=bool(report.get("readyForRobustPaper")),
+        edge_confirmed=bool(report.get("edgeConfirmed")),
+        validation_ready_count=validation_ready_count,
+        failed_blocker_count=failed_blocker_count,
+        improved=improved,
+    )
+
+
+def _is_robustness_improvement(candidate: dict, baseline: dict) -> bool:
+    candidate_summary = candidate.get("summary", {})
+    baseline_summary = baseline.get("summary", {})
+    candidate_failures = _failed_blocker_count(candidate)
+    baseline_failures = _failed_blocker_count(baseline)
+    candidate_ready_count = _validation_ready_count(candidate)
+    baseline_ready_count = _validation_ready_count(baseline)
+    if candidate_failures > baseline_failures or candidate_ready_count < baseline_ready_count:
+        return False
+
+    candidate_score = int(candidate.get("score", 0) or 0)
+    baseline_score = int(baseline.get("score", 0) or 0)
+    candidate_edge_rate = float(candidate_summary.get("edgePassRate", 0.0) or 0.0)
+    baseline_edge_rate = float(baseline_summary.get("edgePassRate", 0.0) or 0.0)
+    candidate_excess = float(candidate_summary.get("averageBenchmarkExcessReturn", 0.0) or 0.0)
+    baseline_excess = float(baseline_summary.get("averageBenchmarkExcessReturn", 0.0) or 0.0)
+    candidate_return = float(candidate_summary.get("averageReturn", 0.0) or 0.0)
+    baseline_return = float(baseline_summary.get("averageReturn", 0.0) or 0.0)
+    candidate_drawdown = float(candidate_summary.get("worstDrawdown", 1.0) or 1.0)
+    baseline_drawdown = float(baseline_summary.get("worstDrawdown", 1.0) or 1.0)
+
+    if candidate_score > baseline_score and candidate_edge_rate >= baseline_edge_rate:
+        return True
+    return (
+        candidate_score == baseline_score
+        and candidate_edge_rate >= baseline_edge_rate
+        and candidate_excess > baseline_excess
+        and candidate_return >= baseline_return
+        and candidate_drawdown <= baseline_drawdown * 1.05
+    )
+
+
+def _validation_ready_count(report: dict) -> int:
+    return sum(1 for row in report.get("scenarios", []) if row.get("available") and row.get("validationReady"))
+
+
+def _failed_blocker_count(report: dict) -> int:
+    return sum(
+        len(row.get("failedBlockers", []))
+        for row in report.get("scenarios", [])
+        if row.get("available")
+    )
 
 
 def walk_forward(
