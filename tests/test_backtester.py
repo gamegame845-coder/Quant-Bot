@@ -41,6 +41,21 @@ class BacktesterTests(unittest.TestCase):
         self.assertGreaterEqual(len(result.trades), 2)
         self.assertTrue(all((trade.timestamp, trade.symbol) in open_symbols for trade in result.trades))
 
+    def test_closed_market_targets_are_carried_until_symbol_opens(self):
+        start = datetime(2024, 1, 1, tzinfo=UTC)
+        bars = [
+            _bar(start, "SPY", 100),
+            _bar(start + timedelta(days=1), "005930.KS", 50),
+        ]
+        result = Backtester(initial_capital=1_000).run(bars, _OneShotMixedTargetStrategy())
+
+        self.assertTrue(
+            any(
+                trade.symbol == "005930.KS" and trade.timestamp == start + timedelta(days=1)
+                for trade in result.trades
+            )
+        )
+
     def test_zero_take_profit_disables_forced_profit_exit(self):
         start = datetime(2024, 1, 1, tzinfo=UTC)
         bars = [
@@ -79,6 +94,16 @@ class _FixedSingleTargetStrategy(Strategy):
         if context.positions:
             return {}
         return {"SPY": 0.8}
+
+
+class _OneShotMixedTargetStrategy(Strategy):
+    name = "one_shot_mixed_target"
+    required_bars = 1
+
+    def generate_targets(self, context: StrategyContext):
+        if context.step > 0:
+            return {}
+        return {"SPY": 0.4, "005930.KS": 0.4}
 
 
 def _bar(timestamp: datetime, symbol: str, close: float) -> Bar:

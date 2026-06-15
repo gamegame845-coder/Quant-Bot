@@ -188,9 +188,12 @@ def _filter_scenario_bars(bars: list, scenario: RobustnessScenario) -> list:
         allowed_symbols = set(scenario.symbols)
         filtered = [bar for bar in filtered if bar.symbol in allowed_symbols]
     if scenario.rows and scenario.rows > 0:
-        timestamps = sorted({bar.timestamp for bar in filtered})
-        allowed_times = set(timestamps[-scenario.rows :])
-        filtered = [bar for bar in filtered if bar.timestamp in allowed_times]
+        by_symbol = {}
+        for bar in sorted(filtered, key=lambda item: (item.symbol, item.timestamp)):
+            by_symbol.setdefault(bar.symbol, []).append(bar)
+        filtered = []
+        for symbol_bars in by_symbol.values():
+            filtered.extend(symbol_bars[-scenario.rows :])
     return sorted(filtered, key=lambda bar: (bar.timestamp, bar.symbol))
 
 

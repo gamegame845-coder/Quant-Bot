@@ -221,6 +221,7 @@ class MomentumRotationStrategy(Strategy):
 @dataclass
 class AdaptiveMomentumStrategy(Strategy):
     lookback: int = 63
+    leader_lookback: int = 252
     short_lookback: int = 21
     trend_window: int = 126
     vol_window: int = 20
@@ -229,10 +230,10 @@ class AdaptiveMomentumStrategy(Strategy):
     max_position_weight: float = 0.25
     rebalance_every: int = 20
     core_weight: float = 0.20
-    risk_off_weight: float = 0.30
+    risk_off_weight: float = 0.35
     market_drawdown_window: int = 63
-    stress_drawdown: float = 0.07
-    stress_volatility: float = 0.28
+    stress_drawdown: float = 0.06
+    stress_volatility: float = 0.25
     minimum_score: float = 0.02
     unanchored_gross_scale: float = 0.35
     unanchored_minimum_score: float = 0.08
@@ -241,6 +242,8 @@ class AdaptiveMomentumStrategy(Strategy):
     quality_sharpe_floor: float = -0.10
     max_entry_drawdown: float = 0.12
     allocation_power: float = 1.00
+    leader_momentum_weight: float = 0.10
+    leader_relative_weight: float = 0.10
     core_symbols: tuple[str, ...] = ("SPY", "QQQ", "XLK", "SMH", "SCHD")
     defensive_symbols: tuple[str, ...] = ("SPY", "QQQ", "SCHD", "TLT", "GLD")
     stabilizer_symbols: tuple[str, ...] = ("SPY", "VTI", "SCHD", "TLT", "GLD", "IEF", "SHY")
@@ -252,6 +255,7 @@ class AdaptiveMomentumStrategy(Strategy):
     def required_bars(self) -> int:
         return max(
             self.lookback,
+            self.leader_lookback,
             self.short_lookback,
             self.trend_window,
             self.vol_window,
@@ -270,6 +274,7 @@ class AdaptiveMomentumStrategy(Strategy):
         exposure_scale = self._market_exposure_scale(context, active)
         unanchored = not any(symbol in self.stabilizer_symbols for symbol in active)
         proxy_momentum = self._market_proxy_momentum(context, active)
+        leader_proxy_momentum = self._market_proxy_momentum(context, active, lookback=self.leader_lookback)
         minimum_score = max(
             self.minimum_score,
             self.unanchored_minimum_score if unanchored else self.minimum_score,
@@ -285,6 +290,7 @@ class AdaptiveMomentumStrategy(Strategy):
             if trend is None or trend <= 0:
                 continue
             long_momentum = closes[-1] / closes[-self.lookback] - 1.0
+            leader_momentum = closes[-1] / closes[-self.leader_lookback] - 1.0
             short_momentum = closes[-1] / closes[-self.short_lookback] - 1.0
             trend_gap = closes[-1] / trend - 1.0
             recent_returns = returns(closes[-(self.vol_window + 1) :])
@@ -295,6 +301,7 @@ class AdaptiveMomentumStrategy(Strategy):
             quality_sharpe = _annualized_sharpe(quality_returns)
             downside_risk = _downside_deviation(quality_returns)
             relative_strength = long_momentum - proxy_momentum
+            leader_relative_strength = leader_momentum - leader_proxy_momentum
             if drawdown > self.max_entry_drawdown:
                 continue
             if unanchored and quality_sharpe < self.quality_sharpe_floor:
@@ -310,6 +317,8 @@ class AdaptiveMomentumStrategy(Strategy):
                 + short_momentum * 0.28
                 + trend_gap * 0.30
                 + relative_strength * (0.22 if unanchored else 0.08)
+                + leader_momentum * self.leader_momentum_weight
+                + leader_relative_strength * self.leader_relative_weight
                 + quality_sharpe * (0.025 if unanchored else 0.010)
                 - volatility_penalty * 0.18
                 - drawdown * 0.22
@@ -396,15 +405,16 @@ class AdaptiveMomentumStrategy(Strategy):
                 votes += 1
         return observed == 0 or votes >= max(1, observed // 2 + 1)
 
-    def _market_proxy_momentum(self, context: StrategyContext, active: list[str]) -> float:
+    def _market_proxy_momentum(self, context: StrategyContext, active: list[str], lookback: int | None = None) -> float:
+        lookback = lookback or self.lookback
         proxies = [symbol for symbol in ("SPY", "QQQ", "XLK", "005930.KS") if symbol in active]
         if not proxies:
             proxies = active[: min(3, len(active))]
         values = []
         for symbol in proxies:
             closes = context.closes(symbol)
-            if len(closes) >= self.lookback + 1 and closes[-self.lookback] > 0:
-                values.append(closes[-1] / closes[-self.lookback] - 1.0)
+            if len(closes) >= lookback + 1 and closes[-lookback] > 0:
+                values.append(closes[-1] / closes[-lookback] - 1.0)
         return sum(values) / len(values) if values else 0.0
 
     def _market_exposure_scale(self, context: StrategyContext, active: list[str]) -> float:

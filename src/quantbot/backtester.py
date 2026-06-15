@@ -53,6 +53,7 @@ class Backtester:
         trades: list[Trade] = []
         snapshots: list[PortfolioSnapshot] = []
         last_prices: dict[str, float] = {}
+        pending_targets: dict[str, float] = {}
 
         for step, timestamp in enumerate(sorted(bars_by_time)):
             current_bars = bars_by_time[timestamp]
@@ -71,14 +72,17 @@ class Backtester:
             )
             raw_targets = strategy.generate_targets(context)
             forced_exits = self._forced_exit_targets(current_bars, positions)
-            raw_targets.update(forced_exits)
+            signal_targets = dict(raw_targets)
+            signal_targets.update(forced_exits)
+            action_targets = dict(pending_targets)
+            action_targets.update(signal_targets)
 
             snapshot = self._snapshot(timestamp, cash, positions, mark_prices)
             vols = {
                 symbol: realized_volatility([bar.close for bar in values], window=20)
                 for symbol, values in history.items()
             }
-            targets = self.risk_manager.filter_targets(raw_targets, positions, snapshot, vols)
+            targets = self.risk_manager.filter_targets(action_targets, positions, snapshot, vols)
             cash = self._rebalance_to_targets(
                 timestamp=timestamp,
                 cash=cash,
@@ -87,6 +91,11 @@ class Backtester:
                 targets=targets,
                 trades=trades,
             )
+            pending_targets = {
+                symbol: target
+                for symbol, target in action_targets.items()
+                if symbol not in open_prices and abs(target) > 1e-12
+            }
 
             for symbol, bar in current_bars.items():
                 history[symbol].append(bar)
