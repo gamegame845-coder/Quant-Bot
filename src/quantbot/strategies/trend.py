@@ -239,9 +239,9 @@ class AdaptiveMomentumStrategy(Strategy):
     market_drawdown_window: int = 63
     stress_drawdown: float = 0.06
     stress_drawdown_scale: float = 0.65
-    recovery_drawdown_scale: float = 0.80
-    recovery_momentum_threshold: float = 0.12
-    recovery_trend_gap_threshold: float = 0.02
+    recovery_drawdown_scale: float = 0.90
+    recovery_momentum_threshold: float = 0.10
+    recovery_trend_gap_threshold: float = 0.01
     stress_volatility: float = 0.25
     minimum_score: float = 0.03
     unanchored_gross_scale: float = 0.60

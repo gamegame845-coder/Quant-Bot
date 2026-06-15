@@ -256,7 +256,7 @@ class StrategyTests(unittest.TestCase):
 
     def test_adaptive_momentum_can_relax_drawdown_scale_during_confirmed_recovery(self):
         symbols = ["SPY", "QQQ", "XLK"]
-        history = _recovery_history(symbols)
+        history = _recovery_history(symbols, rebound=0.006)
         context = StrategyContext(
             timestamp=max(values[-1].timestamp for values in history.values()),
             step=280,
@@ -265,16 +265,22 @@ class StrategyTests(unittest.TestCase):
             cash=1_000,
             equity=1_000,
         )
-        baseline = create_strategy("adaptive_momentum", rebalance_every=1)
+        conservative = create_strategy(
+            "adaptive_momentum",
+            rebalance_every=1,
+            recovery_drawdown_scale=0.65,
+            recovery_momentum_threshold=0.12,
+            recovery_trend_gap_threshold=0.02,
+        )
         recovery = create_strategy(
             "adaptive_momentum",
             rebalance_every=1,
-            recovery_drawdown_scale=0.85,
-            recovery_momentum_threshold=0.05,
+            recovery_drawdown_scale=0.90,
+            recovery_momentum_threshold=0.10,
             recovery_trend_gap_threshold=0.01,
         )
 
-        self.assertGreater(recovery._market_exposure_scale(context, symbols), baseline._market_exposure_scale(context, symbols))
+        self.assertGreater(recovery._market_exposure_scale(context, symbols), conservative._market_exposure_scale(context, symbols))
 
     def test_adaptive_momentum_keeps_drawdown_scale_when_recovery_is_not_confirmed(self):
         symbols = ["SPY", "QQQ", "XLK"]
