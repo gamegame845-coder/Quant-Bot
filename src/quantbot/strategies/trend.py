@@ -230,7 +230,7 @@ class AdaptiveMomentumStrategy(Strategy):
     max_position_weight: float = 0.25
     rebalance_every: int = 20
     core_weight: float = 0.20
-    breadth_core_weight: float = 0.20
+    breadth_core_weight: float = 0.25
     risk_off_weight: float = 0.45
     market_drawdown_window: int = 63
     stress_drawdown: float = 0.06
