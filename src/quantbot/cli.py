@@ -164,11 +164,13 @@ def _build_data_source(config: BacktestConfig):
 def _trim_bars_to_recent_rows(bars: list, rows: int) -> list:
     if rows <= 0:
         return bars
-    timestamps = sorted({bar.timestamp for bar in bars})
-    if len(timestamps) <= rows:
-        return bars
-    allowed = set(timestamps[-rows:])
-    return [bar for bar in bars if bar.timestamp in allowed]
+    by_symbol = {}
+    for bar in sorted(bars, key=lambda item: (item.symbol, item.timestamp)):
+        by_symbol.setdefault(bar.symbol, []).append(bar)
+    trimmed = []
+    for symbol_bars in by_symbol.values():
+        trimmed.extend(symbol_bars[-rows:])
+    return sorted(trimmed, key=lambda bar: (bar.timestamp, bar.symbol))
 
 
 def _parse_params(raw_params: list[str]) -> dict:

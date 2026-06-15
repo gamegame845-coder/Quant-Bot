@@ -1011,11 +1011,13 @@ def fetch_market_bars(config: BacktestConfig) -> list:
 def trim_bars_to_recent_rows(bars: list, rows: int) -> list:
     if rows <= 0:
         return bars
-    timestamps = sorted({bar.timestamp for bar in bars})
-    if len(timestamps) <= rows:
-        return bars
-    allowed = set(timestamps[-rows:])
-    return [bar for bar in bars if bar.timestamp in allowed]
+    by_symbol = {}
+    for bar in sorted(bars, key=lambda item: (item.symbol, item.timestamp)):
+        by_symbol.setdefault(bar.symbol, []).append(bar)
+    trimmed = []
+    for symbol_bars in by_symbol.values():
+        trimmed.extend(symbol_bars[-rows:])
+    return sorted(trimmed, key=lambda bar: (bar.timestamp, bar.symbol))
 
 
 def execute_backtest_with_bars(config: BacktestConfig, bars: list) -> BacktestResult:
@@ -1389,16 +1391,21 @@ def strategy_param_schema(name: str) -> list[dict]:
             {"name": "short_lookback", "type": "number", "value": 21},
             {"name": "trend_window", "type": "number", "value": 126},
             {"name": "vol_window", "type": "number", "value": 20},
-            {"name": "top_k", "type": "number", "value": 4},
-            {"name": "gross_weight", "type": "number", "value": 0.8},
+            {"name": "top_k", "type": "number", "value": 5},
+            {"name": "gross_weight", "type": "number", "value": 0.75},
             {"name": "core_weight", "type": "number", "value": 0.2},
-            {"name": "risk_off_weight", "type": "number", "value": 0.45},
+            {"name": "risk_off_weight", "type": "number", "value": 0.3},
             {"name": "rebalance_every", "type": "number", "value": 20},
             {"name": "market_drawdown_window", "type": "number", "value": 63},
-            {"name": "stress_drawdown", "type": "number", "value": 0.08},
-            {"name": "stress_volatility", "type": "number", "value": 0.32},
+            {"name": "stress_drawdown", "type": "number", "value": 0.07},
+            {"name": "stress_volatility", "type": "number", "value": 0.28},
             {"name": "minimum_score", "type": "number", "value": 0.02},
-            {"name": "unanchored_gross_scale", "type": "number", "value": 0.55},
+            {"name": "unanchored_gross_scale", "type": "number", "value": 0.35},
+            {"name": "unanchored_minimum_score", "type": "number", "value": 0.08},
+            {"name": "unanchored_minimum_momentum", "type": "number", "value": 0.03},
+            {"name": "relative_strength_floor", "type": "number", "value": -0.02},
+            {"name": "quality_sharpe_floor", "type": "number", "value": -0.10},
+            {"name": "max_entry_drawdown", "type": "number", "value": 0.14},
         ],
         "sma_crossover": [
             {"name": "fast", "type": "number", "value": 20},

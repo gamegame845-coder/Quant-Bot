@@ -1,7 +1,10 @@
 import unittest
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
+from quantbot.cli import _trim_bars_to_recent_rows
+from quantbot.models import Bar
 from quantbot.web.server import (
     build_bootstrap_payload,
     build_goal_plan,
@@ -10,6 +13,7 @@ from quantbot.web.server import (
     run_dashboard_backtest,
     run_dashboard_compare,
     run_dashboard_paper_plan,
+    trim_bars_to_recent_rows,
 )
 
 
@@ -56,6 +60,25 @@ class WebDashboardTests(unittest.TestCase):
         self.assertIn("validation_json", response["reports"])
         self.assertTrue((root / response["reports"]["json"]).exists())
         self.assertTrue((root / response["reports"]["validation_json"]).exists())
+
+    def test_recent_rows_are_trimmed_per_symbol_for_mixed_markets(self):
+        start = datetime(2024, 1, 1, tzinfo=UTC)
+        bars = []
+        for index in range(6):
+            bars.append(_bar(start + timedelta(days=index), "SPY", 100 + index))
+        for index in range(6):
+            bars.append(_bar(start + timedelta(days=index * 2), "005930.KS", 200 + index))
+
+        for trim in (_trim_bars_to_recent_rows, trim_bars_to_recent_rows):
+            with self.subTest(trim=trim.__name__):
+                trimmed = trim(bars, 3)
+                by_symbol = {}
+                for bar in trimmed:
+                    by_symbol.setdefault(bar.symbol, []).append(bar)
+
+                self.assertEqual({symbol: len(rows) for symbol, rows in by_symbol.items()}, {"SPY": 3, "005930.KS": 3})
+                self.assertEqual([bar.close for bar in by_symbol["SPY"]], [103, 104, 105])
+                self.assertEqual([bar.close for bar in by_symbol["005930.KS"]], [203, 204, 205])
 
     def test_dashboard_paper_plan_is_dry_by_default(self):
         payload = {
@@ -207,6 +230,17 @@ class WebDashboardTests(unittest.TestCase):
         self.assertGreater(trend["latestValue"], 0)
         self.assertGreaterEqual(len(trend["points"]), 30)
         self.assertIn("profitPct", trend)
+
+def _bar(timestamp: datetime, symbol: str, close: float) -> Bar:
+    return Bar(
+        timestamp=timestamp,
+        symbol=symbol,
+        open=close,
+        high=close + 1,
+        low=close - 1,
+        close=close,
+        volume=1_000,
+    )
 
 
 if __name__ == "__main__":

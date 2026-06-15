@@ -58,9 +58,9 @@ class Backtester:
             current_bars = bars_by_time[timestamp]
             open_prices = {symbol: bar.open for symbol, bar in current_bars.items()}
             close_prices = {symbol: bar.close for symbol, bar in current_bars.items()}
-            tradable_prices = {**last_prices, **open_prices}
+            mark_prices = {**last_prices, **open_prices}
 
-            pre_trade_equity = self._equity(cash, positions, tradable_prices)
+            pre_trade_equity = self._equity(cash, positions, mark_prices)
             context = StrategyContext(
                 timestamp=timestamp,
                 step=step,
@@ -73,7 +73,7 @@ class Backtester:
             forced_exits = self._forced_exit_targets(current_bars, positions)
             raw_targets.update(forced_exits)
 
-            snapshot = self._snapshot(timestamp, cash, positions, tradable_prices)
+            snapshot = self._snapshot(timestamp, cash, positions, mark_prices)
             vols = {
                 symbol: realized_volatility([bar.close for bar in values], window=20)
                 for symbol, values in history.items()
@@ -83,7 +83,7 @@ class Backtester:
                 timestamp=timestamp,
                 cash=cash,
                 positions=positions,
-                prices=tradable_prices,
+                prices=open_prices,
                 targets=targets,
                 trades=trades,
             )

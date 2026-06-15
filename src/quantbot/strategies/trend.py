@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
+from statistics import mean, pstdev
 
 from quantbot.indicators import ema, macd, max_drawdown, returns, sma
 from quantbot.strategy_base import Strategy, StrategyContext, TargetWeights
@@ -222,19 +224,25 @@ class AdaptiveMomentumStrategy(Strategy):
     short_lookback: int = 21
     trend_window: int = 126
     vol_window: int = 20
-    top_k: int = 4
-    gross_weight: float = 0.80
+    top_k: int = 5
+    gross_weight: float = 0.75
     max_position_weight: float = 0.25
     rebalance_every: int = 20
     core_weight: float = 0.20
-    risk_off_weight: float = 0.45
+    risk_off_weight: float = 0.30
     market_drawdown_window: int = 63
-    stress_drawdown: float = 0.08
-    stress_volatility: float = 0.32
+    stress_drawdown: float = 0.07
+    stress_volatility: float = 0.28
     minimum_score: float = 0.02
-    unanchored_gross_scale: float = 0.55
+    unanchored_gross_scale: float = 0.35
+    unanchored_minimum_score: float = 0.08
+    unanchored_minimum_momentum: float = 0.03
+    relative_strength_floor: float = -0.02
+    quality_sharpe_floor: float = -0.10
+    max_entry_drawdown: float = 0.14
     core_symbols: tuple[str, ...] = ("SPY", "QQQ", "XLK", "SMH", "SCHD")
     defensive_symbols: tuple[str, ...] = ("SPY", "QQQ", "SCHD", "TLT", "GLD")
+    stabilizer_symbols: tuple[str, ...] = ("SPY", "VTI", "SCHD", "TLT", "GLD", "IEF", "SHY")
 
     name = "adaptive_momentum"
     description = "Risk-aware momentum with trend, volatility, drawdown, and defensive rotation filters."
@@ -259,6 +267,12 @@ class AdaptiveMomentumStrategy(Strategy):
 
         risk_on = self._market_risk_on(context, active)
         exposure_scale = self._market_exposure_scale(context, active)
+        unanchored = not any(symbol in self.stabilizer_symbols for symbol in active)
+        proxy_momentum = self._market_proxy_momentum(context, active)
+        minimum_score = max(
+            self.minimum_score,
+            self.unanchored_minimum_score if unanchored else self.minimum_score,
+        )
         rows = []
         allowed_symbols = active if risk_on else [symbol for symbol in active if symbol in self.defensive_symbols]
         for symbol in allowed_symbols:
@@ -276,20 +290,35 @@ class AdaptiveMomentumStrategy(Strategy):
             avg_abs_return = sum(abs(value) for value in recent_returns) / len(recent_returns) if recent_returns else 0.0
             volatility_penalty = avg_abs_return * (252**0.5)
             drawdown = max_drawdown(closes[-self.lookback :])
+            quality_returns = returns(closes[-(self.lookback + 1) :])
+            quality_sharpe = _annualized_sharpe(quality_returns)
+            downside_risk = _downside_deviation(quality_returns)
+            relative_strength = long_momentum - proxy_momentum
+            if drawdown > self.max_entry_drawdown:
+                continue
+            if unanchored and quality_sharpe < self.quality_sharpe_floor:
+                continue
+            if unanchored and relative_strength < self.relative_strength_floor:
+                continue
             if long_momentum <= 0 or trend_gap <= -0.03:
+                continue
+            if unanchored and (long_momentum < self.unanchored_minimum_momentum or short_momentum <= 0):
                 continue
             score = (
                 long_momentum * 0.58
                 + short_momentum * 0.28
                 + trend_gap * 0.30
+                + relative_strength * (0.22 if unanchored else 0.08)
+                + quality_sharpe * (0.025 if unanchored else 0.010)
                 - volatility_penalty * 0.18
                 - drawdown * 0.22
+                - downside_risk * (0.10 if unanchored else 0.03)
             )
-            if score > self.minimum_score:
+            if score > minimum_score:
                 rows.append((symbol, score))
 
         base_gross = self.gross_weight if risk_on else min(self.gross_weight, self.risk_off_weight)
-        if not any(symbol in self.defensive_symbols for symbol in active):
+        if unanchored:
             base_gross *= self.unanchored_gross_scale
         gross_weight = base_gross * exposure_scale
         core_targets = self._core_targets(context, active, gross_cap=gross_weight) if risk_on else {}
@@ -365,6 +394,17 @@ class AdaptiveMomentumStrategy(Strategy):
                 votes += 1
         return observed == 0 or votes >= max(1, observed // 2 + 1)
 
+    def _market_proxy_momentum(self, context: StrategyContext, active: list[str]) -> float:
+        proxies = [symbol for symbol in ("SPY", "QQQ", "XLK", "005930.KS") if symbol in active]
+        if not proxies:
+            proxies = active[: min(3, len(active))]
+        values = []
+        for symbol in proxies:
+            closes = context.closes(symbol)
+            if len(closes) >= self.lookback + 1 and closes[-self.lookback] > 0:
+                values.append(closes[-1] / closes[-self.lookback] - 1.0)
+        return sum(values) / len(values) if values else 0.0
+
     def _market_exposure_scale(self, context: StrategyContext, active: list[str]) -> float:
         proxies = [symbol for symbol in ("SPY", "QQQ", "XLK", "005930.KS") if symbol in active]
         if not proxies:
@@ -403,6 +443,22 @@ class AdaptiveMomentumStrategy(Strategy):
         if negative_votes / observed >= 0.50:
             scale *= 0.75
         return max(0.35, min(1.0, scale))
+
+
+def _annualized_sharpe(values: list[float]) -> float:
+    if len(values) < 5:
+        return 0.0
+    stdev = pstdev(values)
+    if stdev <= 0:
+        return 0.0
+    return mean(values) / stdev * math.sqrt(252)
+
+
+def _downside_deviation(values: list[float]) -> float:
+    if not values:
+        return 0.0
+    downside = [min(0.0, value) for value in values]
+    return math.sqrt(sum(value * value for value in downside) / len(downside)) * math.sqrt(252)
 
 
 @dataclass
