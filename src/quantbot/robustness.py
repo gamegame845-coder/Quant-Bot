@@ -370,6 +370,7 @@ def _validation_diagnostics(validation: dict) -> dict:
                 "sharpe": float(fold.get("sharpe", 0.0) or 0.0),
                 "benchmarkSharpe": float(benchmark_metrics.get("sharpe", 0.0) or 0.0),
                 "exposure": fold.get("exposure", {}),
+                "benchmarkProfile": _benchmark_profile_summary(benchmark.get("profile", {})),
                 "benchmarkEdge": bool(fold.get("benchmarkEdge", False)),
             }
         )
@@ -384,6 +385,7 @@ def _validation_diagnostics(validation: dict) -> dict:
             "sharpe": float(holdout_metrics.get("sharpe", 0.0) or 0.0),
             "benchmarkSharpe": float(holdout_benchmark_metrics.get("sharpe", 0.0) or 0.0),
             "exposure": holdout_test.get("exposure", {}),
+            "benchmarkProfile": _benchmark_profile_summary(holdout_benchmark.get("profile", {})),
         },
         "walkForward": {
             "foldCount": int(walk_forward.get("foldCount", 0) or 0),
@@ -395,6 +397,24 @@ def _validation_diagnostics(validation: dict) -> dict:
             "averageBenchmarkDrawdown": float(walk_forward.get("averageBenchmarkDrawdown", 0.0) or 0.0),
             "folds": folds,
         },
+    }
+
+
+def _benchmark_profile_summary(profile: dict) -> dict:
+    return {
+        "constituentCount": int(profile.get("constituentCount", 0) or 0),
+        "topContributorSymbol": profile.get("topContributorSymbol", ""),
+        "topContributorReturn": float(profile.get("topContributorReturn", 0.0) or 0.0),
+        "topContributorContribution": float(profile.get("topContributorContribution", 0.0) or 0.0),
+        "topThreeContribution": float(profile.get("topThreeContribution", 0.0) or 0.0),
+        "topContributors": [
+            {
+                "symbol": row.get("symbol", ""),
+                "totalReturn": float(row.get("totalReturn", 0.0) or 0.0),
+                "contributionToPortfolioReturn": float(row.get("contributionToPortfolioReturn", 0.0) or 0.0),
+            }
+            for row in profile.get("constituents", [])[:5]
+        ],
     }
 
 

@@ -466,7 +466,8 @@ def _stress_validation(config: BacktestConfig, bars: list[Bar], result: Backtest
 
 
 def _benchmark_validation(config: BacktestConfig, bars: list[Bar], result: BacktestResult) -> dict:
-    equity = _equal_weight_buy_hold_equity(config, bars)
+    profile = _equal_weight_buy_hold_profile(config, bars)
+    equity = profile["equity"]
     if len(equity) < 2:
         return {"available": False, "reason": "benchmark requires at least two aligned market observations"}
     metrics = summarize_performance(equity, [])
@@ -478,6 +479,7 @@ def _benchmark_validation(config: BacktestConfig, bars: list[Bar], result: Backt
         "finalEquity": equity[-1],
         "metrics": _compact_metrics(metrics),
         "excessReturn": strategy_return - benchmark_return,
+        "profile": {key: value for key, value in profile.items() if key != "equity"},
     }
 
 
@@ -514,13 +516,17 @@ def _has_benchmark_edge(
 
 
 def _equal_weight_buy_hold_equity(config: BacktestConfig, bars: list[Bar]) -> list[float]:
+    return _equal_weight_buy_hold_profile(config, bars)["equity"]
+
+
+def _equal_weight_buy_hold_profile(config: BacktestConfig, bars: list[Bar]) -> dict:
     allowed = set(config.symbols)
     closes_by_time: dict[datetime, dict[str, float]] = defaultdict(dict)
     for bar in bars:
         if not allowed or bar.symbol in allowed:
             closes_by_time[bar.timestamp][bar.symbol] = bar.close
     if not closes_by_time:
-        return []
+        return _empty_benchmark_profile()
 
     first_prices: dict[str, float] = {}
     latest_prices: dict[str, float] = {}
@@ -542,7 +548,48 @@ def _equal_weight_buy_hold_equity(config: BacktestConfig, bars: list[Bar]) -> li
         if normalized:
             invested_return = sum(normalized) / len(normalized)
             equity.append(config.initial_capital * (cash_weight + investable * invested_return))
-    return equity
+    constituents = []
+    count = len(first_prices)
+    if count > 0:
+        for symbol, first_price in first_prices.items():
+            latest = latest_prices.get(symbol)
+            if first_price <= 0 or latest is None or latest <= 0:
+                continue
+            total_return = latest / first_price - 1.0
+            contribution = investable * total_return / count
+            constituents.append(
+                {
+                    "symbol": symbol,
+                    "startPrice": first_price,
+                    "endPrice": latest,
+                    "totalReturn": total_return,
+                    "contributionToPortfolioReturn": contribution,
+                }
+            )
+    constituents.sort(key=lambda row: row["contributionToPortfolioReturn"], reverse=True)
+    top_three_contribution = sum(row["contributionToPortfolioReturn"] for row in constituents[:3])
+    top_contributor = constituents[0] if constituents else {}
+    return {
+        "equity": equity,
+        "constituentCount": len(constituents),
+        "topContributorSymbol": top_contributor.get("symbol", ""),
+        "topContributorReturn": top_contributor.get("totalReturn", 0.0),
+        "topContributorContribution": top_contributor.get("contributionToPortfolioReturn", 0.0),
+        "topThreeContribution": top_three_contribution,
+        "constituents": constituents,
+    }
+
+
+def _empty_benchmark_profile() -> dict:
+    return {
+        "equity": [],
+        "constituentCount": 0,
+        "topContributorSymbol": "",
+        "topContributorReturn": 0.0,
+        "topContributorContribution": 0.0,
+        "topThreeContribution": 0.0,
+        "constituents": [],
+    }
 
 
 def _run_segment(config: BacktestConfig, bars: list[Bar]) -> BacktestResult:

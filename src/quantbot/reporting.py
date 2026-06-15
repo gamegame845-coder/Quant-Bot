@@ -129,6 +129,10 @@ def write_robustness_csv(robustness: dict, path: str | Path) -> None:
                 "benchmark_sharpe",
                 "benchmark_excess_return",
                 "holdout_benchmark_excess_return",
+                "holdout_top_benchmark_contributor",
+                "holdout_top_contributor_return",
+                "holdout_top_contributor_contribution",
+                "holdout_top_three_contribution",
                 "walk_forward_edge_rate",
                 "walk_forward_average_excess_return",
                 "failed_blockers",
@@ -140,6 +144,7 @@ def write_robustness_csv(robustness: dict, path: str | Path) -> None:
             benchmark_metrics = row.get("benchmarkMetrics", {})
             diagnostics = row.get("validationDiagnostics", {})
             holdout = diagnostics.get("holdout", {})
+            benchmark_profile = holdout.get("benchmarkProfile", {})
             walk_forward = diagnostics.get("walkForward", {})
             writer.writerow(
                 {
@@ -159,6 +164,10 @@ def write_robustness_csv(robustness: dict, path: str | Path) -> None:
                     "benchmark_sharpe": benchmark_metrics.get("sharpe", ""),
                     "benchmark_excess_return": row.get("benchmarkExcessReturn", ""),
                     "holdout_benchmark_excess_return": holdout.get("benchmarkExcessReturn", ""),
+                    "holdout_top_benchmark_contributor": benchmark_profile.get("topContributorSymbol", ""),
+                    "holdout_top_contributor_return": benchmark_profile.get("topContributorReturn", ""),
+                    "holdout_top_contributor_contribution": benchmark_profile.get("topContributorContribution", ""),
+                    "holdout_top_three_contribution": benchmark_profile.get("topThreeContribution", ""),
                     "walk_forward_edge_rate": walk_forward.get("benchmarkEdgeRate", ""),
                     "walk_forward_average_excess_return": walk_forward.get("averageExcessReturn", ""),
                     "failed_blockers": ";".join(row.get("failedBlockers", [])),
@@ -257,6 +266,7 @@ def render_robustness_html(robustness: dict | None) -> str:
         metrics = scenario.get("metrics", {})
         diagnostics = scenario.get("validationDiagnostics", {})
         holdout = diagnostics.get("holdout", {})
+        benchmark_profile = holdout.get("benchmarkProfile", {})
         walk_forward = diagnostics.get("walkForward", {})
         passed = "pass" if scenario.get("passed") else "hold"
         passed_class = "ok" if scenario.get("passed") else "fail"
@@ -269,6 +279,8 @@ def render_robustness_html(robustness: dict | None) -> str:
             f"<td>{float(metrics.get('max_drawdown', 0.0) or 0.0):.2%}</td>"
             f"<td>{float(metrics.get('sharpe', 0.0) or 0.0):.2f}</td>"
             f"<td>{float(holdout.get('benchmarkExcessReturn', 0.0) or 0.0):.2%}</td>"
+            f"<td>{escape(str(benchmark_profile.get('topContributorSymbol', '')))}</td>"
+            f"<td>{float(benchmark_profile.get('topContributorContribution', 0.0) or 0.0):.2%}</td>"
             f"<td>{float(walk_forward.get('benchmarkEdgeRate', 0.0) or 0.0):.0%}</td>"
             f"<td>{escape(', '.join(scenario.get('failedBlockers', [])))}</td>"
             "</tr>"
@@ -286,6 +298,7 @@ def render_robustness_html(robustness: dict | None) -> str:
       <tr>
         <th>Scenario</th><th>Status</th><th>Rows</th><th>Return</th>
         <th>Drawdown</th><th>Sharpe</th><th>Holdout Excess</th>
+        <th>Top Benchmark Driver</th><th>Driver Contribution</th>
         <th>Walk Edge</th><th>Failed Gates</th>
       </tr>
     </thead>
