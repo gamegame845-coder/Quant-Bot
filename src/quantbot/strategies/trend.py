@@ -230,7 +230,7 @@ class AdaptiveMomentumStrategy(Strategy):
     max_position_weight: float = 0.25
     rebalance_every: int = 20
     core_weight: float = 0.20
-    risk_off_weight: float = 0.35
+    risk_off_weight: float = 0.45
     market_drawdown_window: int = 63
     stress_drawdown: float = 0.06
     stress_volatility: float = 0.25
@@ -242,7 +242,7 @@ class AdaptiveMomentumStrategy(Strategy):
     quality_sharpe_floor: float = -0.10
     max_entry_drawdown: float = 0.12
     allocation_power: float = 1.00
-    leader_momentum_weight: float = 0.20
+    leader_momentum_weight: float = 0.30
     leader_relative_weight: float = 0.10
     core_symbols: tuple[str, ...] = ("SPY", "QQQ", "XLK", "SMH", "SCHD")
     defensive_symbols: tuple[str, ...] = ("SPY", "QQQ", "SCHD", "TLT", "GLD")
