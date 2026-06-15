@@ -243,7 +243,7 @@ class AdaptiveMomentumStrategy(Strategy):
     relative_strength_floor: float = -0.02
     quality_sharpe_floor: float = -0.10
     max_entry_drawdown: float = 0.12
-    allocation_power: float = 1.00
+    allocation_power: float = 1.30
     leader_momentum_weight: float = 0.30
     leader_relative_weight: float = 0.10
     rsi_window: int = 14
@@ -251,7 +251,7 @@ class AdaptiveMomentumStrategy(Strategy):
     macd_score_weight: float = 0.00
     range_position_weight: float = 0.00
     long_momentum_weight: float = 0.58
-    short_momentum_weight: float = 0.40
+    short_momentum_weight: float = 0.28
     trend_gap_weight: float = 0.30
     volatility_penalty_weight: float = 0.22
     drawdown_penalty_weight: float = 0.22

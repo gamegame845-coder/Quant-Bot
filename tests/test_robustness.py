@@ -25,7 +25,10 @@ class RobustnessTests(unittest.TestCase):
         self.assertEqual(report["kind"], "robustness_validation")
         self.assertIn("readyForRobustPaper", report)
         self.assertIn("edgeConfirmed", report)
+        self.assertIn("edgeConfirmationMode", report)
         self.assertIn("summary", report)
+        self.assertIn("returnEdgeConfirmed", report["summary"])
+        self.assertIn("riskAdjustedEdgeConfirmed", report["summary"])
         self.assertGreaterEqual(len(required), 3)
         self.assertGreaterEqual(report["summary"]["requiredScenarioCount"], 1)
         self.assertTrue(all("absolutePass" in row for row in report["scenarios"] if row["available"]))
@@ -48,6 +51,22 @@ class RobustnessTests(unittest.TestCase):
         self.assertEqual({symbol: len(rows) for symbol, rows in by_symbol.items()}, {"SPY": 3, "005930.KS": 3})
         self.assertEqual([bar.close for bar in by_symbol["SPY"]], [103, 104, 105])
         self.assertEqual([bar.close for bar in by_symbol["005930.KS"]], [203, 204, 205])
+
+    def test_recent_scenarios_use_prior_rows_as_warmup(self):
+        config = BacktestConfig(
+            source="synthetic",
+            symbols=["SPY", "QQQ", "XLK", "TLT", "GLD"],
+            strategy="adaptive_momentum",
+            rows=320,
+        )
+        bars = SyntheticDataSource(rows=320).fetch(config.symbols)
+
+        report = build_robustness_report(config, bars)
+        rows = {row["name"]: row for row in report["scenarios"] if row["available"]}
+
+        self.assertEqual(rows["primary"]["warmupRows"], 0)
+        self.assertGreater(rows["recent_80"]["warmupRows"], 0)
+        self.assertGreater(rows["recent_60"]["warmupRows"], rows["recent_80"]["warmupRows"])
 
 def _bar(timestamp: datetime, symbol: str, close: float) -> Bar:
     return Bar(

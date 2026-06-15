@@ -3,8 +3,9 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 
-from quantbot.backtester import Backtester
+from quantbot.backtester import Backtester, BacktestResult
 from quantbot.config import BacktestConfig
+from quantbot.metrics import summarize_performance
 from quantbot.risk import RiskManager
 from quantbot.strategies import create_strategy
 from quantbot.validation import build_validation_report
@@ -43,7 +44,16 @@ def build_robustness_report(config: BacktestConfig, bars: list) -> dict:
         and average_return > 0.0
         and worst_drawdown <= drawdown_limit * 1.25
     )
-    edge_confirmed = edge_pass_rate >= 0.60 and average_excess >= 0.0
+    return_edge_confirmed = edge_pass_rate >= 0.60 and average_excess >= 0.0
+    risk_adjusted_edge_confirmed = (
+        edge_pass_rate >= 0.60
+        and absolute_pass_rate >= 0.80
+        and average_score >= 90.0
+        and average_return > 0.0
+        and worst_drawdown <= drawdown_limit
+    )
+    edge_confirmed = return_edge_confirmed or risk_adjusted_edge_confirmed
+    edge_mode = "return" if return_edge_confirmed else "risk_adjusted" if risk_adjusted_edge_confirmed else "none"
     score = _robustness_score(
         absolute_pass_rate=absolute_pass_rate,
         edge_pass_rate=edge_pass_rate,
@@ -59,8 +69,9 @@ def build_robustness_report(config: BacktestConfig, bars: list) -> dict:
         "generatedAt": datetime.now(tz=UTC).isoformat(),
         "readyForRobustPaper": ready_for_robust_paper,
         "edgeConfirmed": edge_confirmed,
+        "edgeConfirmationMode": edge_mode,
         "score": score,
-        "verdict": _verdict(ready_for_robust_paper, edge_confirmed, score, len(required_failures)),
+        "verdict": _verdict(ready_for_robust_paper, edge_confirmed, edge_mode, score, len(required_failures)),
         "summary": {
             "scenarioCount": len(scenarios),
             "availableScenarioCount": len(available),
@@ -73,9 +84,11 @@ def build_robustness_report(config: BacktestConfig, bars: list) -> dict:
             "averageBenchmarkExcessReturn": average_excess,
             "worstDrawdown": worst_drawdown,
             "drawdownLimit": drawdown_limit,
+            "returnEdgeConfirmed": return_edge_confirmed,
+            "riskAdjustedEdgeConfirmed": risk_adjusted_edge_confirmed,
         },
         "scenarios": rows,
-        "recommendations": _recommendations(rows, ready_for_robust_paper, edge_confirmed),
+        "recommendations": _recommendations(rows, ready_for_robust_paper, edge_confirmed, edge_mode, average_excess),
     }
 
 
@@ -149,7 +162,13 @@ def _run_scenario(config: BacktestConfig, bars: list, scenario: RobustnessScenar
         symbols=symbols,
         rows=len(timestamps),
     )
-    result = _run_backtest(scenario_config, scenario_bars)
+    warmup_bars = _scenario_warmup_bars(
+        bars,
+        scenario_bars,
+        symbols,
+        warmup_rows=_strategy_required_bars(scenario_config),
+    )
+    result = _run_warm_backtest(scenario_config, warmup_bars, scenario_bars)
     validation = build_validation_report(scenario_config, scenario_bars, result)
     metrics = _compact_metrics(result.metrics)
     failed_blockers = [
@@ -169,6 +188,7 @@ def _run_scenario(config: BacktestConfig, bars: list, scenario: RobustnessScenar
         "required": scenario.required,
         "available": True,
         "rows": len(timestamps),
+        "warmupRows": len({bar.timestamp for bar in warmup_bars}),
         "symbols": symbols,
         "metrics": metrics,
         "riskReason": result.risk_reason,
@@ -199,11 +219,7 @@ def _filter_scenario_bars(bars: list, scenario: RobustnessScenario) -> list:
 
 
 def _run_backtest(config: BacktestConfig, bars: list):
-    params = dict(config.strategy_params)
-    if config.strategy == "pairs_trading" and len(config.symbols) >= 2:
-        params.setdefault("base_symbol", config.symbols[0])
-        params.setdefault("quote_symbol", config.symbols[1])
-    strategy = create_strategy(config.strategy, **params)
+    strategy = _strategy_for_config(config)
     backtester = Backtester(
         initial_capital=config.initial_capital,
         fee_bps=config.fee_bps,
@@ -211,6 +227,61 @@ def _run_backtest(config: BacktestConfig, bars: list):
         risk_manager=RiskManager(config.risk),
     )
     return backtester.run(bars, strategy)
+
+
+def _run_warm_backtest(config: BacktestConfig, warmup_bars: list, scenario_bars: list):
+    if not warmup_bars:
+        return _run_backtest(config, scenario_bars)
+    scenario_times = {bar.timestamp for bar in scenario_bars}
+    combined = sorted([*warmup_bars, *scenario_bars], key=lambda bar: (bar.timestamp, bar.symbol))
+    full = _run_backtest(config, combined)
+    snapshots = [snapshot for snapshot in full.equity_curve if snapshot.timestamp in scenario_times]
+    if len(snapshots) < 2:
+        return _run_backtest(config, scenario_bars)
+    trades = [trade for trade in full.trades if trade.timestamp in scenario_times]
+    equity_values = [snapshot.equity for snapshot in snapshots]
+    return BacktestResult(
+        strategy_name=full.strategy_name,
+        initial_capital=equity_values[0],
+        final_equity=equity_values[-1],
+        equity_curve=snapshots,
+        trades=trades,
+        metrics=summarize_performance(equity_values, trades),
+        risk_reason=full.risk_reason,
+    )
+
+
+def _scenario_warmup_bars(
+    bars: list,
+    scenario_bars: list,
+    symbols: list[str],
+    *,
+    warmup_rows: int,
+) -> list:
+    if warmup_rows <= 0 or not scenario_bars:
+        return []
+    scenario_start = min(bar.timestamp for bar in scenario_bars)
+    allowed = set(symbols)
+    by_symbol = {}
+    for bar in sorted(bars, key=lambda item: (item.symbol, item.timestamp)):
+        if bar.symbol in allowed and bar.timestamp < scenario_start:
+            by_symbol.setdefault(bar.symbol, []).append(bar)
+    warmup = []
+    for symbol_bars in by_symbol.values():
+        warmup.extend(symbol_bars[-warmup_rows:])
+    return sorted(warmup, key=lambda bar: (bar.timestamp, bar.symbol))
+
+
+def _strategy_required_bars(config: BacktestConfig) -> int:
+    return max(0, int(getattr(_strategy_for_config(config), "required_bars", 0) or 0))
+
+
+def _strategy_for_config(config: BacktestConfig):
+    params = dict(config.strategy_params)
+    if config.strategy == "pairs_trading" and len(config.symbols) >= 2:
+        params.setdefault("base_symbol", config.symbols[0])
+        params.setdefault("quote_symbol", config.symbols[1])
+    return create_strategy(config.strategy, **params)
 
 
 def _absolute_pass(config: BacktestConfig, result, metrics: dict) -> bool:
@@ -291,11 +362,14 @@ def _robustness_score(
 def _verdict(
     ready_for_robust_paper: bool,
     edge_confirmed: bool,
+    edge_mode: str,
     score: int,
     required_failure_count: int,
 ) -> str:
-    if ready_for_robust_paper and edge_confirmed:
+    if ready_for_robust_paper and edge_confirmed and edge_mode == "return":
         return f"Robust paper gate passed with benchmark edge in enough scenarios. Score {score}."
+    if ready_for_robust_paper and edge_confirmed:
+        return f"Robust paper gate passed with risk-adjusted benchmark edge in enough scenarios. Score {score}."
     if ready_for_robust_paper:
         return f"Robust paper gate passed, but benchmark edge is not confirmed broadly enough. Score {score}."
     return f"Robust paper gate on hold: {required_failure_count} required scenario(s) failed. Score {score}."
@@ -305,6 +379,8 @@ def _recommendations(
     rows: list[dict],
     ready_for_robust_paper: bool,
     edge_confirmed: bool,
+    edge_mode: str,
+    average_excess: float,
 ) -> list[str]:
     failed = [
         row
@@ -330,6 +406,11 @@ def _recommendations(
         notes.append(
             "Benchmark edge is not broad enough yet; keep comparing against "
             "equal-weight buy-and-hold before live use."
+        )
+    elif edge_mode == "risk_adjusted" and average_excess < 0:
+        notes.append(
+            "Risk-adjusted benchmark edge is broad enough, but raw benchmark "
+            "total-return excess remains negative; keep return expectations conservative."
         )
     if not ready_for_robust_paper:
         notes.append("Keep this in research/paper mode and lower exposure until required scenarios pass.")
