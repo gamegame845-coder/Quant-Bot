@@ -233,15 +233,15 @@ class AdaptiveMomentumStrategy(Strategy):
     breadth_core_weight: float = 0.30
     satellite_core_weight: float = 0.00
     participation_floor_weight: float = 0.55
-    anchored_risk_on_gross_weight: float = 0.85
-    anchored_risk_on_participation_floor_weight: float = 0.65
+    anchored_risk_on_gross_weight: float = 0.86
+    anchored_risk_on_participation_floor_weight: float = 0.70
     risk_off_weight: float = 0.45
     market_drawdown_window: int = 63
     stress_drawdown: float = 0.06
     stress_volatility: float = 0.25
     minimum_score: float = 0.03
     unanchored_gross_scale: float = 0.60
-    korea_unanchored_gross_scale: float = 0.70
+    korea_unanchored_gross_scale: float = 0.75
     unanchored_minimum_score: float = 0.08
     unanchored_minimum_momentum: float = 0.03
     relative_strength_floor: float = -0.02
@@ -252,7 +252,7 @@ class AdaptiveMomentumStrategy(Strategy):
     leader_relative_weight: float = 0.10
     rsi_window: int = 14
     rsi_score_weight: float = 0.00
-    unanchored_rsi_score_weight: float = 0.20
+    unanchored_rsi_score_weight: float = 0.30
     macd_score_weight: float = 0.00
     range_position_weight: float = 0.00
     long_momentum_weight: float = 0.58
