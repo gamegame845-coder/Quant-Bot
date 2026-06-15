@@ -104,6 +104,10 @@ class OperationalLayerTests(unittest.TestCase):
         self.assertIsInstance(rows[1].improved, bool)
         self.assertIn("slow", rows[1].params)
         self.assertGreaterEqual(rows[0].average_gross_exposure, 0.0)
+        self.assertIsInstance(rows[0].average_holdout_excess_return, float)
+        self.assertIsInstance(rows[0].average_walk_forward_edge_rate, float)
+        self.assertIsInstance(rows[0].average_walk_forward_excess_return, float)
+        self.assertGreaterEqual(rows[0].required_benchmark_blocker_count, 0)
 
     def test_portfolio_optimizers_return_capped_weights(self):
         bars = SyntheticDataSource(rows=120).fetch(["AAPL", "MSFT", "SPY"])

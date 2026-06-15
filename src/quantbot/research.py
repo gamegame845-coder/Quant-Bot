@@ -51,12 +51,16 @@ class RobustnessSweepRow:
     edge_pass_rate: float
     average_return: float
     average_benchmark_excess_return: float
+    average_holdout_excess_return: float
+    average_walk_forward_edge_rate: float
+    average_walk_forward_excess_return: float
     worst_drawdown: float
     average_gross_exposure: float
     ready_for_robust_paper: bool
     edge_confirmed: bool
     validation_ready_count: int
     failed_blocker_count: int
+    required_benchmark_blocker_count: int
     improved: bool
 
 
@@ -180,6 +184,7 @@ def _sweep_row(name: str, params: dict, report: dict, *, improved: bool) -> Robu
     scenarios = [row for row in report.get("scenarios", []) if row.get("available")]
     validation_ready_count = sum(1 for row in scenarios if row.get("validationReady"))
     failed_blocker_count = sum(len(row.get("failedBlockers", [])) for row in scenarios)
+    benchmark_blockers = {"benchmark_outperformance", "holdout_benchmark_outperformance", "walk_forward_excess"}
     return RobustnessSweepRow(
         name=name,
         params=params,
@@ -187,12 +192,34 @@ def _sweep_row(name: str, params: dict, report: dict, *, improved: bool) -> Robu
         edge_pass_rate=float(summary.get("edgePassRate", 0.0) or 0.0),
         average_return=float(summary.get("averageReturn", 0.0) or 0.0),
         average_benchmark_excess_return=float(summary.get("averageBenchmarkExcessReturn", 0.0) or 0.0),
+        average_holdout_excess_return=_average_diagnostic(
+            scenarios,
+            section="holdout",
+            key="benchmarkExcessReturn",
+        ),
+        average_walk_forward_edge_rate=_average_diagnostic(
+            scenarios,
+            section="walkForward",
+            key="benchmarkEdgeRate",
+        ),
+        average_walk_forward_excess_return=_average_diagnostic(
+            scenarios,
+            section="walkForward",
+            key="averageExcessReturn",
+        ),
         worst_drawdown=float(summary.get("worstDrawdown", 0.0) or 0.0),
         average_gross_exposure=float(summary.get("averageGrossExposure", 0.0) or 0.0),
         ready_for_robust_paper=bool(report.get("readyForRobustPaper")),
         edge_confirmed=bool(report.get("edgeConfirmed")),
         validation_ready_count=validation_ready_count,
         failed_blocker_count=failed_blocker_count,
+        required_benchmark_blocker_count=sum(
+            1
+            for row in scenarios
+            if row.get("required")
+            for blocker in row.get("failedBlockers", [])
+            if blocker in benchmark_blockers
+        ),
         improved=improved,
     )
 
@@ -206,6 +233,8 @@ def _is_robustness_improvement(candidate: dict, baseline: dict) -> bool:
     baseline_ready_count = _validation_ready_count(baseline)
     if candidate_failures > baseline_failures or candidate_ready_count < baseline_ready_count:
         return False
+    if _required_benchmark_blocker_count(candidate) > _required_benchmark_blocker_count(baseline):
+        return False
 
     candidate_score = int(candidate.get("score", 0) or 0)
     baseline_score = int(baseline.get("score", 0) or 0)
@@ -217,6 +246,16 @@ def _is_robustness_improvement(candidate: dict, baseline: dict) -> bool:
     baseline_return = float(baseline_summary.get("averageReturn", 0.0) or 0.0)
     candidate_drawdown = float(candidate_summary.get("worstDrawdown", 1.0) or 1.0)
     baseline_drawdown = float(baseline_summary.get("worstDrawdown", 1.0) or 1.0)
+    candidate_holdout_excess = _average_report_diagnostic(candidate, section="holdout", key="benchmarkExcessReturn")
+    baseline_holdout_excess = _average_report_diagnostic(baseline, section="holdout", key="benchmarkExcessReturn")
+    candidate_walk_edge = _average_report_diagnostic(candidate, section="walkForward", key="benchmarkEdgeRate")
+    baseline_walk_edge = _average_report_diagnostic(baseline, section="walkForward", key="benchmarkEdgeRate")
+    candidate_walk_excess = _average_report_diagnostic(candidate, section="walkForward", key="averageExcessReturn")
+    baseline_walk_excess = _average_report_diagnostic(baseline, section="walkForward", key="averageExcessReturn")
+    if candidate_holdout_excess < baseline_holdout_excess or candidate_walk_edge < baseline_walk_edge:
+        return False
+    if candidate_walk_excess < baseline_walk_excess:
+        return False
 
     if candidate_score > baseline_score and candidate_edge_rate >= baseline_edge_rate:
         return True
@@ -239,6 +278,32 @@ def _failed_blocker_count(report: dict) -> int:
         for row in report.get("scenarios", [])
         if row.get("available")
     )
+
+
+def _required_benchmark_blocker_count(report: dict) -> int:
+    benchmark_blockers = {"benchmark_outperformance", "holdout_benchmark_outperformance", "walk_forward_excess"}
+    return sum(
+        1
+        for row in report.get("scenarios", [])
+        if row.get("available") and row.get("required")
+        for blocker in row.get("failedBlockers", [])
+        if blocker in benchmark_blockers
+    )
+
+
+def _average_report_diagnostic(report: dict, *, section: str, key: str) -> float:
+    scenarios = [row for row in report.get("scenarios", []) if row.get("available")]
+    return _average_diagnostic(scenarios, section=section, key=key)
+
+
+def _average_diagnostic(scenarios: list[dict], *, section: str, key: str) -> float:
+    values = []
+    for row in scenarios:
+        diagnostics = row.get("validationDiagnostics", {})
+        value = diagnostics.get(section, {}).get(key)
+        if value is not None:
+            values.append(float(value or 0.0))
+    return sum(values) / len(values) if values else 0.0
 
 
 def walk_forward(
