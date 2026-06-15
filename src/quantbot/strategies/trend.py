@@ -241,6 +241,7 @@ class AdaptiveMomentumStrategy(Strategy):
     stress_volatility: float = 0.25
     minimum_score: float = 0.03
     unanchored_gross_scale: float = 0.60
+    korea_unanchored_gross_scale: float = 0.70
     unanchored_minimum_score: float = 0.08
     unanchored_minimum_momentum: float = 0.03
     relative_strength_floor: float = -0.02
@@ -357,7 +358,7 @@ class AdaptiveMomentumStrategy(Strategy):
                 self.anchored_risk_on_participation_floor_weight,
             )
         if unanchored:
-            base_gross *= self.unanchored_gross_scale
+            base_gross *= self.korea_unanchored_gross_scale if self._is_korea_universe(active) else self.unanchored_gross_scale
         gross_weight = base_gross * exposure_scale
         core_targets = self._core_targets(context, active, gross_cap=gross_weight) if risk_on else {}
         if risk_on and not core_targets and self.breadth_core_weight > 0:
@@ -559,6 +560,9 @@ class AdaptiveMomentumStrategy(Strategy):
         if negative_votes / observed >= 0.50:
             scale *= 0.75
         return max(0.35, min(1.0, scale))
+
+    def _is_korea_universe(self, active: list[str]) -> bool:
+        return bool(active) and all(symbol.endswith((".KS", ".KQ")) for symbol in active)
 
 
 def _annualized_sharpe(values: list[float]) -> float:

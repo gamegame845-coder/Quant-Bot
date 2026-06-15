@@ -153,6 +153,30 @@ class StrategyTests(unittest.TestCase):
         self.assertGreater(sum(targets.values()), 0.0)
         self.assertTrue(set(symbol for symbol, value in targets.items() if value > 0).issubset({"000660.KS", "051910.KS"}))
 
+    def test_adaptive_momentum_allows_higher_korea_only_unanchored_exposure(self):
+        symbols = ["005930.KS", "000660.KS", "035420.KS", "035720.KS", "051910.KS"]
+        history = _trend_history(symbols, rows=280)
+        context = StrategyContext(
+            timestamp=max(values[-1].timestamp for values in history.values()),
+            step=280,
+            history=history,
+            positions={symbol: Position(symbol) for symbol in history},
+            cash=1_000,
+            equity=1_000,
+        )
+        conservative = create_strategy(
+            "adaptive_momentum",
+            rebalance_every=1,
+            korea_unanchored_gross_scale=0.60,
+        )
+        boosted = create_strategy("adaptive_momentum", rebalance_every=1)
+
+        conservative_gross = sum(conservative.generate_targets(context).values())
+        boosted_gross = sum(boosted.generate_targets(context).values())
+
+        self.assertGreater(boosted_gross, conservative_gross)
+        self.assertLessEqual(boosted_gross, boosted.gross_weight * boosted.korea_unanchored_gross_scale + 0.000001)
+
 
 def _trend_history(symbols: list[str], rows: int, drifts: dict[str, float] | None = None) -> dict[str, list[Bar]]:
     start = datetime(2024, 1, 1, tzinfo=UTC)
