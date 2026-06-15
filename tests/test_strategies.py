@@ -110,6 +110,28 @@ class StrategyTests(unittest.TestCase):
         self.assertGreater(sum(core_targets.values()), 0.0)
         self.assertNotIn("AAPL", core_targets)
 
+    def test_adaptive_momentum_participation_floor_fills_breadth_exposure(self):
+        symbols = ["SPY", "QQQ", "XLK", "AAPL", "MSFT", "NVDA"]
+        history = _trend_history(symbols, rows=280)
+        context = StrategyContext(
+            timestamp=max(values[-1].timestamp for values in history.values()),
+            step=280,
+            history=history,
+            positions={symbol: Position(symbol) for symbol in history},
+            cash=1_000,
+            equity=1_000,
+        )
+        strategy = create_strategy(
+            "adaptive_momentum",
+            rebalance_every=1,
+            participation_floor_weight=0.55,
+        )
+        targets = strategy.generate_targets(context)
+
+        self.assertGreaterEqual(sum(targets.values()), 0.55)
+        self.assertLessEqual(sum(targets.values()), 0.800001)
+        self.assertTrue(all(value <= 0.250001 for value in targets.values()))
+
 
 def _trend_history(symbols: list[str], rows: int) -> dict[str, list[Bar]]:
     start = datetime(2024, 1, 1, tzinfo=UTC)

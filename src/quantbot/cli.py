@@ -267,13 +267,16 @@ def _default_robustness_candidates(strategy: str) -> list[tuple[str, dict]]:
     return [
         ("satellite_03", {"satellite_core_weight": 0.03}),
         ("satellite_05", {"satellite_core_weight": 0.05}),
+        ("participation_floor_00", {"participation_floor_weight": 0.00}),
+        ("participation_floor_70", {"participation_floor_weight": 0.70}),
         ("allocation_100", {"allocation_power": 1.00}),
         ("allocation_150", {"allocation_power": 1.50}),
         ("short_momentum_040", {"short_momentum_weight": 0.40}),
         ("short_momentum_045", {"short_momentum_weight": 0.45}),
         ("volatility_penalty_018", {"volatility_penalty_weight": 0.18}),
         ("macd_confirmation_1", {"macd_score_weight": 1.0}),
-        ("breadth_30", {"breadth_core_weight": 0.30}),
+        ("breadth_25", {"breadth_core_weight": 0.25}),
+        ("breadth_35", {"breadth_core_weight": 0.35}),
         ("top3", {"top_k": 3}),
         ("leader_210", {"leader_lookback": 210}),
     ]

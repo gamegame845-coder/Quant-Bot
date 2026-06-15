@@ -230,8 +230,9 @@ class AdaptiveMomentumStrategy(Strategy):
     max_position_weight: float = 0.25
     rebalance_every: int = 20
     core_weight: float = 0.20
-    breadth_core_weight: float = 0.25
+    breadth_core_weight: float = 0.30
     satellite_core_weight: float = 0.00
+    participation_floor_weight: float = 0.55
     risk_off_weight: float = 0.45
     market_drawdown_window: int = 63
     stress_drawdown: float = 0.06
@@ -388,6 +389,20 @@ class AdaptiveMomentumStrategy(Strategy):
                 continue
             targets[symbol] = existing + target
             remaining -= target
+        if risk_on and self.participation_floor_weight > 0:
+            current_gross = sum(targets.values())
+            floor = min(gross_weight, max(0.0, self.participation_floor_weight))
+            if current_gross < floor:
+                targets = self._merge_targets(
+                    targets,
+                    self._breadth_core_targets(
+                        context,
+                        active,
+                        targets,
+                        gross_cap=gross_weight,
+                        budget_weight=floor - current_gross,
+                    ),
+                )
         return targets
 
     def _core_targets(
