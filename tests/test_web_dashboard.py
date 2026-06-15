@@ -48,6 +48,7 @@ class WebDashboardTests(unittest.TestCase):
         self.assertEqual(adaptive_params["recovery_drawdown_scale"], 0.80)
         self.assertEqual(adaptive_params["recovery_momentum_threshold"], 0.12)
         self.assertEqual(adaptive_params["recovery_trend_gap_threshold"], 0.02)
+        self.assertEqual(adaptive_params["breakout_entry_drawdown"], 0.25)
 
     def test_dashboard_backtest_returns_serialized_result(self):
         root = Path.cwd()

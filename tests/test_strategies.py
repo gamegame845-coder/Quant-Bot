@@ -268,6 +268,24 @@ class StrategyTests(unittest.TestCase):
 
         self.assertEqual(recovery._market_exposure_scale(context, symbols), baseline._market_exposure_scale(context, symbols))
 
+    def test_adaptive_momentum_can_allow_confirmed_breakout_after_deep_pullback(self):
+        symbols = ["SPY", "QQQ", "XLK", "MOMO"]
+        history = _trend_history(symbols[:3], rows=280)
+        history["MOMO"] = _breakout_series("MOMO")
+        context = StrategyContext(
+            timestamp=max(values[-1].timestamp for values in history.values()),
+            step=280,
+            history=history,
+            positions={symbol: Position(symbol) for symbol in history},
+            cash=1_000,
+            equity=1_000,
+        )
+        conservative = create_strategy("adaptive_momentum", rebalance_every=1, breakout_entry_drawdown=0.12)
+        breakout = create_strategy("adaptive_momentum", rebalance_every=1)
+
+        self.assertEqual(conservative.generate_targets(context).get("MOMO", 0.0), 0.0)
+        self.assertGreater(breakout.generate_targets(context).get("MOMO", 0.0), 0.0)
+
 
 def _trend_history(symbols: list[str], rows: int, drifts: dict[str, float] | None = None) -> dict[str, list[Bar]]:
     start = datetime(2024, 1, 1, tzinfo=UTC)
@@ -291,6 +309,32 @@ def _trend_history(symbols: list[str], rows: int, drifts: dict[str, float] | Non
             )
         history[symbol] = series
     return history
+
+
+def _breakout_series(symbol: str) -> list[Bar]:
+    start = datetime(2024, 1, 1, tzinfo=UTC)
+    close = 100.0
+    series = []
+    for row in range(280):
+        if row < 190:
+            drift = 0.0008
+        elif row < 235:
+            drift = -0.014
+        else:
+            drift = 0.016
+        close *= 1.0 + drift
+        series.append(
+            Bar(
+                timestamp=start + timedelta(days=row),
+                symbol=symbol,
+                open=close * 0.999,
+                high=close * 1.004,
+                low=close * 0.996,
+                close=close,
+                volume=1_000_000,
+            )
+        )
+    return series
 
 
 def _recovery_history(symbols: list[str], rebound: float = 0.003) -> dict[str, list[Bar]]:

@@ -251,6 +251,10 @@ class AdaptiveMomentumStrategy(Strategy):
     relative_strength_floor: float = -0.02
     quality_sharpe_floor: float = -0.10
     max_entry_drawdown: float = 0.12
+    breakout_entry_drawdown: float = 0.25
+    breakout_entry_min_momentum: float = 0.50
+    breakout_entry_min_short_momentum: float = 0.20
+    breakout_entry_min_trend_gap: float = 0.30
     allocation_power: float = 1.30
     leader_momentum_weight: float = 0.30
     leader_relative_weight: float = 0.10
@@ -329,7 +333,13 @@ class AdaptiveMomentumStrategy(Strategy):
             rsi_score = _centered_rsi(closes, self.rsi_window)
             macd_score = _macd_spread(closes)
             range_position = _range_position(bars[-self.lookback :])
-            if drawdown > self.max_entry_drawdown:
+            breakout_entry = (
+                drawdown <= self.breakout_entry_drawdown
+                and long_momentum >= self.breakout_entry_min_momentum
+                and short_momentum >= self.breakout_entry_min_short_momentum
+                and trend_gap >= self.breakout_entry_min_trend_gap
+            )
+            if drawdown > self.max_entry_drawdown and not breakout_entry:
                 continue
             if unanchored and quality_sharpe < self.quality_sharpe_floor:
                 continue
