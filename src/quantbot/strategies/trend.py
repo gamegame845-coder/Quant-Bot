@@ -225,7 +225,7 @@ class AdaptiveMomentumStrategy(Strategy):
     trend_window: int = 126
     vol_window: int = 20
     top_k: int = 5
-    gross_weight: float = 0.75
+    gross_weight: float = 0.80
     max_position_weight: float = 0.25
     rebalance_every: int = 20
     core_weight: float = 0.20

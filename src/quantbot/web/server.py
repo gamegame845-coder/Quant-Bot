@@ -1392,7 +1392,7 @@ def strategy_param_schema(name: str) -> list[dict]:
             {"name": "trend_window", "type": "number", "value": 126},
             {"name": "vol_window", "type": "number", "value": 20},
             {"name": "top_k", "type": "number", "value": 5},
-            {"name": "gross_weight", "type": "number", "value": 0.75},
+            {"name": "gross_weight", "type": "number", "value": 0.8},
             {"name": "core_weight", "type": "number", "value": 0.2},
             {"name": "risk_off_weight", "type": "number", "value": 0.3},
             {"name": "rebalance_every", "type": "number", "value": 20},
