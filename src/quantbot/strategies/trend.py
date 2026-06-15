@@ -224,7 +224,7 @@ class AdaptiveMomentumStrategy(Strategy):
     short_lookback: int = 21
     trend_window: int = 126
     vol_window: int = 20
-    top_k: int = 5
+    top_k: int = 4
     gross_weight: float = 0.80
     max_position_weight: float = 0.25
     rebalance_every: int = 20
@@ -239,7 +239,8 @@ class AdaptiveMomentumStrategy(Strategy):
     unanchored_minimum_momentum: float = 0.03
     relative_strength_floor: float = -0.02
     quality_sharpe_floor: float = -0.10
-    max_entry_drawdown: float = 0.14
+    max_entry_drawdown: float = 0.12
+    allocation_power: float = 1.00
     core_symbols: tuple[str, ...] = ("SPY", "QQQ", "XLK", "SMH", "SCHD")
     defensive_symbols: tuple[str, ...] = ("SPY", "QQQ", "SCHD", "TLT", "GLD")
     stabilizer_symbols: tuple[str, ...] = ("SPY", "VTI", "SCHD", "TLT", "GLD", "IEF", "SHY")
@@ -328,14 +329,15 @@ class AdaptiveMomentumStrategy(Strategy):
             return {symbol: 0.0 for symbol in active}
 
         selected = sorted(rows, key=lambda item: item[1], reverse=True)[: max(1, int(self.top_k))]
-        total_score = sum(score for _, score in selected)
+        allocation_scores = [(symbol, max(score, 0.0) ** max(1.0, self.allocation_power)) for symbol, score in selected]
+        total_score = sum(score for _, score in allocation_scores)
         if total_score <= 0:
             return {symbol: 0.0 for symbol in active}
 
         targets = {symbol: core_targets.get(symbol, 0.0) for symbol in active}
         remaining = max(0.0, gross_weight - sum(targets.values()))
         tactical_budget = remaining
-        for symbol, score in selected:
+        for symbol, score in allocation_scores:
             if remaining <= 0:
                 break
             existing = targets.get(symbol, 0.0)

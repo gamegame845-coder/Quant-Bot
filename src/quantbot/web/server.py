@@ -1391,7 +1391,7 @@ def strategy_param_schema(name: str) -> list[dict]:
             {"name": "short_lookback", "type": "number", "value": 21},
             {"name": "trend_window", "type": "number", "value": 126},
             {"name": "vol_window", "type": "number", "value": 20},
-            {"name": "top_k", "type": "number", "value": 5},
+            {"name": "top_k", "type": "number", "value": 4},
             {"name": "gross_weight", "type": "number", "value": 0.8},
             {"name": "core_weight", "type": "number", "value": 0.2},
             {"name": "risk_off_weight", "type": "number", "value": 0.3},
@@ -1405,7 +1405,8 @@ def strategy_param_schema(name: str) -> list[dict]:
             {"name": "unanchored_minimum_momentum", "type": "number", "value": 0.03},
             {"name": "relative_strength_floor", "type": "number", "value": -0.02},
             {"name": "quality_sharpe_floor", "type": "number", "value": -0.10},
-            {"name": "max_entry_drawdown", "type": "number", "value": 0.14},
+            {"name": "max_entry_drawdown", "type": "number", "value": 0.12},
+            {"name": "allocation_power", "type": "number", "value": 1.0},
         ],
         "sma_crossover": [
             {"name": "fast", "type": "number", "value": 20},

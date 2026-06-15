@@ -116,13 +116,13 @@ class Backtester:
                 continue
             bar = current_bars[symbol]
             if position.quantity > 0:
-                stopped = bar.low <= position.avg_price * (1.0 - config.stop_loss_pct)
-                took_profit = bar.high >= position.avg_price * (1.0 + config.take_profit_pct)
+                stopped = config.stop_loss_pct > 0 and bar.low <= position.avg_price * (1.0 - config.stop_loss_pct)
+                took_profit = config.take_profit_pct > 0 and bar.high >= position.avg_price * (1.0 + config.take_profit_pct)
                 if stopped or took_profit:
                     exits[symbol] = 0.0
             elif position.quantity < 0:
-                stopped = bar.high >= position.avg_price * (1.0 + config.stop_loss_pct)
-                took_profit = bar.low <= position.avg_price * (1.0 - config.take_profit_pct)
+                stopped = config.stop_loss_pct > 0 and bar.high >= position.avg_price * (1.0 + config.stop_loss_pct)
+                took_profit = config.take_profit_pct > 0 and bar.low <= position.avg_price * (1.0 - config.take_profit_pct)
                 if stopped or took_profit:
                     exits[symbol] = 0.0
         return exits

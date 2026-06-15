@@ -3,7 +3,7 @@ from datetime import UTC, datetime, timedelta
 
 from quantbot.backtester import Backtester
 from quantbot.data import SyntheticDataSource
-from quantbot.models import Bar
+from quantbot.models import Bar, OrderSide
 from quantbot.risk import RiskConfig, RiskManager
 from quantbot.strategy_base import Strategy, StrategyContext
 from quantbot.strategies import create_strategy
@@ -41,12 +41,44 @@ class BacktesterTests(unittest.TestCase):
         self.assertGreaterEqual(len(result.trades), 2)
         self.assertTrue(all((trade.timestamp, trade.symbol) in open_symbols for trade in result.trades))
 
+    def test_zero_take_profit_disables_forced_profit_exit(self):
+        start = datetime(2024, 1, 1, tzinfo=UTC)
+        bars = [
+            Bar(start, "SPY", 100, 100, 100, 100, 1_000),
+            Bar(start + timedelta(days=1), "SPY", 120, 140, 119, 130, 1_000),
+        ]
+        result = Backtester(
+            initial_capital=1_000,
+            risk_manager=RiskManager(
+                RiskConfig(
+                    max_position_weight=1.0,
+                    max_gross_exposure=1.0,
+                    min_cash_weight=0.0,
+                    stop_loss_pct=0.0,
+                    take_profit_pct=0.0,
+                )
+            ),
+        ).run(bars, _FixedSingleTargetStrategy())
+
+        self.assertTrue(all(trade.side == OrderSide.BUY for trade in result.trades))
+        self.assertGreater(result.equity_curve[-1].positions.get("SPY", 0.0), 0.0)
+
 class _FixedTargetStrategy(Strategy):
     name = "fixed_target"
     required_bars = 1
 
     def generate_targets(self, context: StrategyContext):
         return {"SPY": 0.4, "005930.KS": 0.4}
+
+
+class _FixedSingleTargetStrategy(Strategy):
+    name = "fixed_single_target"
+    required_bars = 1
+
+    def generate_targets(self, context: StrategyContext):
+        if context.positions:
+            return {}
+        return {"SPY": 0.8}
 
 
 def _bar(timestamp: datetime, symbol: str, close: float) -> Bar:

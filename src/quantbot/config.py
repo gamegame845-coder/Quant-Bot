@@ -24,17 +24,18 @@ class BacktestConfig:
 def load_backtest_config(path: str | Path) -> BacktestConfig:
     payload = tomllib.loads(Path(path).read_text(encoding="utf-8"))
     risk_payload = payload.get("risk", {})
+    risk_default = RiskConfig.student_default()
     risk = RiskConfig(
-        max_position_weight=float(risk_payload.get("max_position_weight", 0.25)),
-        max_gross_exposure=float(risk_payload.get("max_gross_exposure", 0.80)),
-        min_cash_weight=float(risk_payload.get("min_cash_weight", 0.20)),
-        max_daily_loss_pct=float(risk_payload.get("max_daily_loss_pct", 0.02)),
-        max_drawdown_pct=float(risk_payload.get("max_drawdown_pct", 0.10)),
-        stop_loss_pct=float(risk_payload.get("stop_loss_pct", 0.05)),
-        take_profit_pct=float(risk_payload.get("take_profit_pct", 0.15)),
-        allow_short=bool(risk_payload.get("allow_short", False)),
-        live_trading_enabled=bool(risk_payload.get("live_trading_enabled", False)),
-        high_volatility_scale=float(risk_payload.get("high_volatility_scale", 0.5)),
+        max_position_weight=float(risk_payload.get("max_position_weight", risk_default.max_position_weight)),
+        max_gross_exposure=float(risk_payload.get("max_gross_exposure", risk_default.max_gross_exposure)),
+        min_cash_weight=float(risk_payload.get("min_cash_weight", risk_default.min_cash_weight)),
+        max_daily_loss_pct=float(risk_payload.get("max_daily_loss_pct", risk_default.max_daily_loss_pct)),
+        max_drawdown_pct=float(risk_payload.get("max_drawdown_pct", risk_default.max_drawdown_pct)),
+        stop_loss_pct=float(risk_payload.get("stop_loss_pct", risk_default.stop_loss_pct)),
+        take_profit_pct=float(risk_payload.get("take_profit_pct", risk_default.take_profit_pct)),
+        allow_short=bool(risk_payload.get("allow_short", risk_default.allow_short)),
+        live_trading_enabled=bool(risk_payload.get("live_trading_enabled", risk_default.live_trading_enabled)),
+        high_volatility_scale=float(risk_payload.get("high_volatility_scale", risk_default.high_volatility_scale)),
     )
     return BacktestConfig(
         source=str(payload.get("source", "synthetic")),

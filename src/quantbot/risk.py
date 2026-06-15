@@ -14,7 +14,7 @@ class RiskConfig:
     max_daily_loss_pct: float = 0.02
     max_drawdown_pct: float = 0.10
     stop_loss_pct: float = 0.05
-    take_profit_pct: float = 0.15
+    take_profit_pct: float = 0.30
     allow_short: bool = False
     live_trading_enabled: bool = False
     high_volatility_scale: float = 0.5
@@ -34,7 +34,7 @@ class RiskConfig:
             max_daily_loss_pct=0.02,
             max_drawdown_pct=0.10,
             stop_loss_pct=0.05,
-            take_profit_pct=0.15,
+            take_profit_pct=0.30,
             allow_short=False,
             live_trading_enabled=False,
             high_volatility_scale=0.5,
