@@ -1409,6 +1409,8 @@ def strategy_param_schema(name: str) -> list[dict]:
             {"name": "stress_volatility", "type": "number", "value": 0.25},
             {"name": "minimum_score", "type": "number", "value": 0.03},
             {"name": "unanchored_gross_scale", "type": "number", "value": 0.6},
+            {"name": "korea_unanchored_gross_scale", "type": "number", "value": 0.75},
+            {"name": "korea_breadth_allocation_power", "type": "number", "value": 2.50},
             {"name": "unanchored_minimum_score", "type": "number", "value": 0.08},
             {"name": "unanchored_minimum_momentum", "type": "number", "value": 0.03},
             {"name": "relative_strength_floor", "type": "number", "value": -0.02},

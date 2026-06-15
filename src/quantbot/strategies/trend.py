@@ -246,6 +246,7 @@ class AdaptiveMomentumStrategy(Strategy):
     minimum_score: float = 0.03
     unanchored_gross_scale: float = 0.60
     korea_unanchored_gross_scale: float = 0.75
+    korea_breadth_allocation_power: float = 2.50
     unanchored_minimum_score: float = 0.08
     unanchored_minimum_momentum: float = 0.03
     relative_strength_floor: float = -0.02
@@ -499,7 +500,11 @@ class AdaptiveMomentumStrategy(Strategy):
         if not candidates:
             return {}
 
-        selected = [symbol for symbol, _ in sorted(candidates, key=lambda item: item[1], reverse=True)[: max(1, int(self.top_k * 2))]]
+        selected_rows = sorted(candidates, key=lambda item: item[1], reverse=True)[: max(1, int(self.top_k * 2))]
+        if self._is_korea_universe(active) and self.korea_breadth_allocation_power > 1.0:
+            return self._score_weighted_breadth_targets(selected_rows, existing_targets, budget)
+
+        selected = [symbol for symbol, _ in selected_rows]
         per_symbol = budget / len(selected)
         targets = {}
         for symbol in selected:
@@ -507,6 +512,29 @@ class AdaptiveMomentumStrategy(Strategy):
             target = min(room, per_symbol)
             if target > 0:
                 targets[symbol] = target
+        return targets
+
+    def _score_weighted_breadth_targets(
+        self,
+        selected_rows: list[tuple[str, float]],
+        existing_targets: TargetWeights,
+        budget: float,
+    ) -> TargetWeights:
+        power = max(1.0, self.korea_breadth_allocation_power)
+        scores = [(symbol, max(score, 0.001) ** power) for symbol, score in selected_rows]
+        total_score = sum(score for _, score in scores)
+        if total_score <= 0:
+            return {}
+        targets = {}
+        remaining = budget
+        for symbol, score in scores:
+            if remaining <= 0:
+                break
+            room = max(0.0, self.max_position_weight - existing_targets.get(symbol, 0.0))
+            target = min(room, budget * score / total_score, remaining)
+            if target > 0:
+                targets[symbol] = target
+                remaining -= target
         return targets
 
     def _merge_targets(self, base: TargetWeights, overlay: TargetWeights) -> TargetWeights:

@@ -90,6 +90,36 @@ class StrategyTests(unittest.TestCase):
         self.assertLessEqual(sum(targets.values()), 0.200001)
         self.assertTrue(set(targets).issubset(set(symbols)))
 
+    def test_adaptive_momentum_weights_korea_breadth_toward_stronger_leaders(self):
+        symbols = ["000660.KS", "005930.KS", "035420.KS", "035720.KS", "051910.KS"]
+        history = _trend_history(symbols, rows=280)
+        context = StrategyContext(
+            timestamp=max(values[-1].timestamp for values in history.values()),
+            step=280,
+            history=history,
+            positions={symbol: Position(symbol) for symbol in history},
+            cash=1_000,
+            equity=1_000,
+        )
+        equal = create_strategy(
+            "adaptive_momentum",
+            rebalance_every=1,
+            breadth_core_weight=0.20,
+            korea_breadth_allocation_power=1.0,
+        )
+        weighted = create_strategy(
+            "adaptive_momentum",
+            rebalance_every=1,
+            breadth_core_weight=0.20,
+        )
+
+        equal_targets = equal._breadth_core_targets(context, symbols, {}, gross_cap=0.48)
+        weighted_targets = weighted._breadth_core_targets(context, symbols, {}, gross_cap=0.48)
+
+        self.assertGreater(weighted_targets["051910.KS"], equal_targets["051910.KS"])
+        self.assertLess(weighted_targets["000660.KS"], equal_targets["000660.KS"])
+        self.assertLessEqual(sum(weighted_targets.values()), 0.200001)
+
     def test_adaptive_momentum_keeps_existing_etf_core_before_breadth_core(self):
         symbols = ["SPY", "QQQ", "XLK", "AAPL"]
         history = _trend_history(symbols, rows=280)
