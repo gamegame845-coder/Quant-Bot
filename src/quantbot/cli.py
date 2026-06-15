@@ -161,11 +161,15 @@ def _run_robust_sweep(config: BacktestConfig, raw_candidates: list[str], output_
     print(f"Robust sweep: {len(rows) - 1} candidate(s)")
     for row in rows:
         label = "IMPROVED" if row.improved else "baseline" if row.name == "baseline" else "hold"
+        reason = ""
+        if row.name != "baseline" and row.improvement_reasons:
+            reason = f" reason={','.join(row.improvement_reasons[:2])}"
         print(
             f"{label:8} {row.name:20} score={row.score:3d} edge={row.edge_pass_rate:.0%} "
             f"avgEx={row.average_benchmark_excess_return:.3f} holdEx={row.average_holdout_excess_return:.3f} "
             f"walkEdge={row.average_walk_forward_edge_rate:.0%} ready={row.validation_ready_count} "
             f"fails={row.failed_blocker_count}/{row.required_benchmark_blocker_count} gross={row.average_gross_exposure:.0%}"
+            f"{reason}"
         )
     if quality.rejected_rows:
         print(f"Data quality: rejected_rows={quality.rejected_rows}")

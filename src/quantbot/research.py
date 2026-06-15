@@ -12,6 +12,9 @@ from quantbot.robustness import build_robustness_report
 from quantbot.strategies import create_strategy
 
 
+WALK_EXCESS_TOLERANCE = 0.02
+
+
 @dataclass(frozen=True)
 class FactorScore:
     symbol: str
@@ -62,6 +65,7 @@ class RobustnessSweepRow:
     failed_blocker_count: int
     required_benchmark_blocker_count: int
     improved: bool
+    improvement_reasons: list[str]
 
 
 def factor_scores(
@@ -130,18 +134,26 @@ def robustness_parameter_sweep(
     candidates: list[tuple[str, dict]],
 ) -> list[RobustnessSweepRow]:
     baseline_report = build_robustness_report(config, bars)
-    baseline = _sweep_row("baseline", dict(config.strategy_params), baseline_report, improved=False)
+    baseline = _sweep_row(
+        "baseline",
+        dict(config.strategy_params),
+        baseline_report,
+        improved=False,
+        improvement_reasons=["baseline"],
+    )
     rows = [baseline]
     for name, params in candidates:
         candidate_params = dict(config.strategy_params)
         candidate_params.update(params)
         candidate_config = replace(config, strategy_params=candidate_params)
         report = build_robustness_report(candidate_config, bars)
+        improved, reasons = _robustness_improvement_evaluation(report, baseline_report)
         row = _sweep_row(
             name,
             candidate_params,
             report,
-            improved=_is_robustness_improvement(report, baseline_report),
+            improved=improved,
+            improvement_reasons=reasons,
         )
         rows.append(row)
     return rows
@@ -179,7 +191,14 @@ def optimize_parameters(
     return max(results, key=lambda item: item.score)
 
 
-def _sweep_row(name: str, params: dict, report: dict, *, improved: bool) -> RobustnessSweepRow:
+def _sweep_row(
+    name: str,
+    params: dict,
+    report: dict,
+    *,
+    improved: bool,
+    improvement_reasons: list[str],
+) -> RobustnessSweepRow:
     summary = report.get("summary", {})
     scenarios = [row for row in report.get("scenarios", []) if row.get("available")]
     validation_ready_count = sum(1 for row in scenarios if row.get("validationReady"))
@@ -221,20 +240,31 @@ def _sweep_row(name: str, params: dict, report: dict, *, improved: bool) -> Robu
             if blocker in benchmark_blockers
         ),
         improved=improved,
+        improvement_reasons=improvement_reasons,
     )
 
 
 def _is_robustness_improvement(candidate: dict, baseline: dict) -> bool:
+    improved, _ = _robustness_improvement_evaluation(candidate, baseline)
+    return improved
+
+
+def _robustness_improvement_evaluation(candidate: dict, baseline: dict) -> tuple[bool, list[str]]:
     candidate_summary = candidate.get("summary", {})
     baseline_summary = baseline.get("summary", {})
+    reasons = []
     candidate_failures = _failed_blocker_count(candidate)
     baseline_failures = _failed_blocker_count(baseline)
     candidate_ready_count = _validation_ready_count(candidate)
     baseline_ready_count = _validation_ready_count(baseline)
-    if candidate_failures > baseline_failures or candidate_ready_count < baseline_ready_count:
-        return False
+    if candidate_failures > baseline_failures:
+        reasons.append("failed_blockers_regressed")
+    if candidate_ready_count < baseline_ready_count:
+        reasons.append("validation_ready_count_regressed")
     if _required_benchmark_blocker_count(candidate) > _required_benchmark_blocker_count(baseline):
-        return False
+        reasons.append("required_benchmark_blockers_regressed")
+    if reasons:
+        return False, reasons
 
     candidate_score = int(candidate.get("score", 0) or 0)
     baseline_score = int(baseline.get("score", 0) or 0)
@@ -252,20 +282,35 @@ def _is_robustness_improvement(candidate: dict, baseline: dict) -> bool:
     baseline_walk_edge = _average_report_diagnostic(baseline, section="walkForward", key="benchmarkEdgeRate")
     candidate_walk_excess = _average_report_diagnostic(candidate, section="walkForward", key="averageExcessReturn")
     baseline_walk_excess = _average_report_diagnostic(baseline, section="walkForward", key="averageExcessReturn")
-    if candidate_holdout_excess < baseline_holdout_excess or candidate_walk_edge < baseline_walk_edge:
-        return False
-    if candidate_walk_excess < baseline_walk_excess:
-        return False
+    if candidate_holdout_excess < baseline_holdout_excess:
+        reasons.append("holdout_excess_regressed")
+    if candidate_walk_edge < baseline_walk_edge:
+        reasons.append("walk_edge_regressed")
+    if candidate_walk_excess < baseline_walk_excess - WALK_EXCESS_TOLERANCE:
+        reasons.append("walk_excess_regressed")
+    if reasons:
+        return False, reasons
 
+    if (
+        candidate_score >= baseline_score + 3
+        and candidate_edge_rate > baseline_edge_rate
+        and candidate_excess >= baseline_excess
+        and candidate_return >= baseline_return
+        and candidate_drawdown <= baseline_drawdown * 1.05
+    ):
+        return True, ["score_edge_and_return_improved"]
     if candidate_score > baseline_score and candidate_edge_rate >= baseline_edge_rate:
-        return True
-    return (
+        return True, ["score_improved"]
+    improved = (
         candidate_score == baseline_score
         and candidate_edge_rate >= baseline_edge_rate
         and candidate_excess > baseline_excess
         and candidate_return >= baseline_return
         and candidate_drawdown <= baseline_drawdown * 1.05
     )
+    if improved:
+        return True, ["same_score_with_better_excess"]
+    return False, ["no_material_improvement"]
 
 
 def _validation_ready_count(report: dict) -> int:

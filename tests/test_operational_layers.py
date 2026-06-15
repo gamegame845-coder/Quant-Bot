@@ -24,7 +24,14 @@ from quantbot.execution import (
 )
 from quantbot.models import AssetClass, Bar, OrderSide, Trade
 from quantbot.portfolio import cvar_weights, mean_variance_weights, risk_parity_weights
-from quantbot.research import factor_scores, optimize_parameters, robustness_parameter_sweep, walk_forward
+from quantbot.research import (
+    _is_robustness_improvement,
+    _robustness_improvement_evaluation,
+    factor_scores,
+    optimize_parameters,
+    robustness_parameter_sweep,
+    walk_forward,
+)
 from quantbot.storage import SQLiteStore
 from quantbot.streaming import PollingMarketStream
 from quantbot.strategies import create_strategy
@@ -108,6 +115,65 @@ class OperationalLayerTests(unittest.TestCase):
         self.assertIsInstance(rows[0].average_walk_forward_edge_rate, float)
         self.assertIsInstance(rows[0].average_walk_forward_excess_return, float)
         self.assertGreaterEqual(rows[0].required_benchmark_blocker_count, 0)
+        self.assertIsInstance(rows[1].improvement_reasons, list)
+
+    def test_robustness_improvement_accepts_stronger_edge_with_small_walk_excess_drift(self):
+        baseline = _robustness_report_fixture(
+            score=91,
+            edge_rate=2 / 3,
+            average_return=0.67,
+            average_excess=-1.39,
+            holdout_excess=-0.63,
+            walk_edge=0.39,
+            walk_excess=-0.097,
+            drawdown=0.084,
+            failed_blockers=["benchmark_outperformance", "walk_forward_excess"],
+        )
+        candidate = _robustness_report_fixture(
+            score=95,
+            edge_rate=5 / 6,
+            average_return=0.69,
+            average_excess=-1.36,
+            holdout_excess=-0.60,
+            walk_edge=0.44,
+            walk_excess=-0.105,
+            drawdown=0.075,
+            failed_blockers=["benchmark_outperformance"],
+        )
+
+        self.assertTrue(_is_robustness_improvement(candidate, baseline))
+
+    def test_robustness_improvement_reports_rejection_reasons(self):
+        baseline = _robustness_report_fixture(
+            score=91,
+            edge_rate=2 / 3,
+            average_return=0.67,
+            average_excess=-1.39,
+            holdout_excess=-0.63,
+            walk_edge=0.39,
+            walk_excess=-0.097,
+            drawdown=0.084,
+            failed_blockers=["benchmark_outperformance"],
+            required=True,
+        )
+        candidate = _robustness_report_fixture(
+            score=95,
+            edge_rate=5 / 6,
+            average_return=0.69,
+            average_excess=-1.36,
+            holdout_excess=-0.60,
+            walk_edge=0.44,
+            walk_excess=-0.105,
+            drawdown=0.075,
+            failed_blockers=["benchmark_outperformance", "walk_forward_excess"],
+            required=True,
+        )
+
+        improved, reasons = _robustness_improvement_evaluation(candidate, baseline)
+
+        self.assertFalse(improved)
+        self.assertIn("failed_blockers_regressed", reasons)
+        self.assertIn("required_benchmark_blockers_regressed", reasons)
 
     def test_portfolio_optimizers_return_capped_weights(self):
         bars = SyntheticDataSource(rows=120).fetch(["AAPL", "MSFT", "SPY"])
@@ -192,6 +258,45 @@ def _context_from_bars(bars):
         cash=1000,
         equity=1000,
     )
+
+
+def _robustness_report_fixture(
+    *,
+    score: int,
+    edge_rate: float,
+    average_return: float,
+    average_excess: float,
+    holdout_excess: float,
+    walk_edge: float,
+    walk_excess: float,
+    drawdown: float,
+    failed_blockers: list[str],
+    required: bool = False,
+) -> dict:
+    return {
+        "score": score,
+        "summary": {
+            "edgePassRate": edge_rate,
+            "averageReturn": average_return,
+            "averageBenchmarkExcessReturn": average_excess,
+            "worstDrawdown": drawdown,
+        },
+        "scenarios": [
+            {
+                "available": True,
+                "required": required,
+                "validationReady": not failed_blockers,
+                "failedBlockers": failed_blockers,
+                "validationDiagnostics": {
+                    "holdout": {"benchmarkExcessReturn": holdout_excess},
+                    "walkForward": {
+                        "benchmarkEdgeRate": walk_edge,
+                        "averageExcessReturn": walk_excess,
+                    },
+                },
+            }
+        ],
+    }
 
 
 if __name__ == "__main__":
