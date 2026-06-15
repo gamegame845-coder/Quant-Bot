@@ -4,7 +4,7 @@ from dataclasses import dataclass
 import math
 from statistics import mean, pstdev
 
-from quantbot.indicators import ema, macd, max_drawdown, returns, sma
+from quantbot.indicators import ema, macd, max_drawdown, returns, rsi, sma
 from quantbot.strategy_base import Strategy, StrategyContext, TargetWeights
 
 
@@ -243,9 +243,18 @@ class AdaptiveMomentumStrategy(Strategy):
     relative_strength_floor: float = -0.02
     quality_sharpe_floor: float = -0.10
     max_entry_drawdown: float = 0.12
-    allocation_power: float = 1.30
+    allocation_power: float = 1.00
     leader_momentum_weight: float = 0.30
     leader_relative_weight: float = 0.10
+    rsi_window: int = 14
+    rsi_score_weight: float = 0.00
+    macd_score_weight: float = 0.00
+    range_position_weight: float = 0.00
+    long_momentum_weight: float = 0.58
+    short_momentum_weight: float = 0.40
+    trend_gap_weight: float = 0.30
+    volatility_penalty_weight: float = 0.22
+    drawdown_penalty_weight: float = 0.22
     core_symbols: tuple[str, ...] = ("SPY", "QQQ", "XLK", "SMH", "SCHD")
     defensive_symbols: tuple[str, ...] = ("SPY", "QQQ", "SCHD", "TLT", "GLD")
     stabilizer_symbols: tuple[str, ...] = ("SPY", "VTI", "SCHD", "TLT", "GLD", "IEF", "SHY")
@@ -304,6 +313,9 @@ class AdaptiveMomentumStrategy(Strategy):
             downside_risk = _downside_deviation(quality_returns)
             relative_strength = long_momentum - proxy_momentum
             leader_relative_strength = leader_momentum - leader_proxy_momentum
+            rsi_score = _centered_rsi(closes, self.rsi_window)
+            macd_score = _macd_spread(closes)
+            range_position = _range_position(bars[-self.lookback :])
             if drawdown > self.max_entry_drawdown:
                 continue
             if unanchored and quality_sharpe < self.quality_sharpe_floor:
@@ -315,15 +327,18 @@ class AdaptiveMomentumStrategy(Strategy):
             if unanchored and (long_momentum < self.unanchored_minimum_momentum or short_momentum <= 0):
                 continue
             score = (
-                long_momentum * 0.58
-                + short_momentum * 0.28
-                + trend_gap * 0.30
+                long_momentum * self.long_momentum_weight
+                + short_momentum * self.short_momentum_weight
+                + trend_gap * self.trend_gap_weight
                 + relative_strength * (0.22 if unanchored else 0.08)
                 + leader_momentum * self.leader_momentum_weight
                 + leader_relative_strength * self.leader_relative_weight
+                + rsi_score * self.rsi_score_weight
+                + macd_score * self.macd_score_weight
+                + range_position * self.range_position_weight
                 + quality_sharpe * (0.025 if unanchored else 0.010)
-                - volatility_penalty * 0.18
-                - drawdown * 0.22
+                - volatility_penalty * self.volatility_penalty_weight
+                - drawdown * self.drawdown_penalty_weight
                 - downside_risk * (0.10 if unanchored else 0.03)
             )
             if score > minimum_score:
@@ -535,6 +550,34 @@ def _downside_deviation(values: list[float]) -> float:
         return 0.0
     downside = [min(0.0, value) for value in values]
     return math.sqrt(sum(value * value for value in downside) / len(downside)) * math.sqrt(252)
+
+
+def _centered_rsi(values: list[float], window: int) -> float:
+    value = rsi(values, max(2, int(window)))
+    if value is None:
+        return 0.0
+    return max(-1.0, min(1.0, (value - 50.0) / 50.0))
+
+
+def _macd_spread(values: list[float]) -> float:
+    latest = values[-1] if values else 0.0
+    if latest <= 0:
+        return 0.0
+    values_pair = macd(values)
+    if values_pair is None:
+        return 0.0
+    line, signal = values_pair
+    return max(-0.20, min(0.20, (line - signal) / latest))
+
+
+def _range_position(bars: list) -> float:
+    if not bars:
+        return 0.0
+    high = max(bar.high for bar in bars)
+    low = min(bar.low for bar in bars)
+    if high <= low:
+        return 0.0
+    return max(-0.5, min(0.5, (bars[-1].close - low) / (high - low) - 0.5))
 
 
 @dataclass

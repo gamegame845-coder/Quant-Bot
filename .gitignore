@@ -9,6 +9,8 @@ dist/
 build/
 *.egg-info/
 .env
+*API Key*.txt
+*OpenAPI Key*.txt
 reports/*.json
 reports/*.csv
 reports/*.html
