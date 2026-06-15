@@ -177,6 +177,27 @@ class StrategyTests(unittest.TestCase):
         self.assertGreater(boosted_gross, conservative_gross)
         self.assertLessEqual(boosted_gross, boosted.gross_weight * boosted.korea_unanchored_gross_scale + 0.000001)
 
+    def test_adaptive_momentum_can_relax_mixed_market_risk_on_votes(self):
+        symbols = ["SPY", "QQQ", "XLK", "005930.KS"]
+        history = _trend_history(
+            symbols,
+            rows=280,
+            drifts={"SPY": 0.0015, "QQQ": 0.0014, "XLK": -0.0008, "005930.KS": -0.0008},
+        )
+        context = StrategyContext(
+            timestamp=max(values[-1].timestamp for values in history.values()),
+            step=280,
+            history=history,
+            positions={symbol: Position(symbol) for symbol in history},
+            cash=1_000,
+            equity=1_000,
+        )
+        conservative = create_strategy("adaptive_momentum", rebalance_every=1)
+        relaxed = create_strategy("adaptive_momentum", rebalance_every=1, risk_on_vote_fraction=0.50)
+
+        self.assertFalse(conservative._market_risk_on(context, symbols))
+        self.assertTrue(relaxed._market_risk_on(context, symbols))
+
 
 def _trend_history(symbols: list[str], rows: int, drifts: dict[str, float] | None = None) -> dict[str, list[Bar]]:
     start = datetime(2024, 1, 1, tzinfo=UTC)

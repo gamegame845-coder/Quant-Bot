@@ -45,6 +45,8 @@ class ValidationTests(unittest.TestCase):
         self.assertTrue(report["holdout"]["available"])
         self.assertIn("benchmark", report["holdout"]["test"])
         self.assertIn("excessReturn", report["holdout"]["test"]["benchmark"])
+        self.assertIn("exposure", report["holdout"]["test"])
+        self.assertIn("averageGrossExposure", report["holdout"]["test"]["exposure"])
         self.assertTrue(report["stress"]["available"])
         self.assertGreaterEqual(report["walkForward"]["foldCount"], 1)
         self.assertIn("positiveExcessRate", report["walkForward"])
@@ -52,6 +54,8 @@ class ValidationTests(unittest.TestCase):
         self.assertIn("averageExcessReturn", report["walkForward"])
         self.assertIn("averageDrawdown", report["walkForward"])
         self.assertIn("averageBenchmarkDrawdown", report["walkForward"])
+        self.assertIn("exposure", report["walkForward"]["folds"][0])
+        self.assertIn("averageGrossExposure", report["walkForward"]["folds"][0]["exposure"])
         self.assertGreaterEqual(len(report["recommendations"]), 1)
 
 

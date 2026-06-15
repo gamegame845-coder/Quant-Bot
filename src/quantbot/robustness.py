@@ -369,6 +369,7 @@ def _validation_diagnostics(validation: dict) -> dict:
                 "benchmarkDrawdown": float(benchmark_metrics.get("max_drawdown", 0.0) or 0.0),
                 "sharpe": float(fold.get("sharpe", 0.0) or 0.0),
                 "benchmarkSharpe": float(benchmark_metrics.get("sharpe", 0.0) or 0.0),
+                "exposure": fold.get("exposure", {}),
                 "benchmarkEdge": bool(fold.get("benchmarkEdge", False)),
             }
         )
@@ -382,6 +383,7 @@ def _validation_diagnostics(validation: dict) -> dict:
             "benchmarkDrawdown": float(holdout_benchmark_metrics.get("max_drawdown", 0.0) or 0.0),
             "sharpe": float(holdout_metrics.get("sharpe", 0.0) or 0.0),
             "benchmarkSharpe": float(holdout_benchmark_metrics.get("sharpe", 0.0) or 0.0),
+            "exposure": holdout_test.get("exposure", {}),
         },
         "walkForward": {
             "foldCount": int(walk_forward.get("foldCount", 0) or 0),

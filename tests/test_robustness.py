@@ -41,8 +41,11 @@ class RobustnessTests(unittest.TestCase):
         self.assertIn("holdout", diagnostics)
         self.assertIn("walkForward", diagnostics)
         self.assertIn("benchmarkExcessReturn", diagnostics["holdout"])
+        self.assertIn("exposure", diagnostics["holdout"])
         self.assertIn("benchmarkEdgeRate", diagnostics["walkForward"])
         self.assertIn("folds", diagnostics["walkForward"])
+        if diagnostics["walkForward"]["folds"]:
+            self.assertIn("exposure", diagnostics["walkForward"]["folds"][0])
         self.assertGreaterEqual(len(report["recommendations"]), 1)
 
     def test_scenario_rows_are_trimmed_per_symbol_for_mixed_calendars(self):

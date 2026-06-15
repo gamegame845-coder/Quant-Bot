@@ -255,6 +255,8 @@ class AdaptiveMomentumStrategy(Strategy):
     unanchored_rsi_score_weight: float = 0.30
     macd_score_weight: float = 0.00
     range_position_weight: float = 0.00
+    risk_on_vote_fraction: float = 0.60
+    negative_vote_scale_fraction: float = 0.50
     long_momentum_weight: float = 0.58
     short_momentum_weight: float = 0.28
     trend_gap_weight: float = 0.30
@@ -508,7 +510,8 @@ class AdaptiveMomentumStrategy(Strategy):
             observed += 1
             if closes[-1] > trend and momentum > -0.02:
                 votes += 1
-        return observed == 0 or votes >= max(1, observed // 2 + 1)
+        threshold = max(1, math.ceil(observed * max(0.0, min(1.0, self.risk_on_vote_fraction))))
+        return observed == 0 or votes >= threshold
 
     def _market_proxy_momentum(self, context: StrategyContext, active: list[str], lookback: int | None = None) -> float:
         lookback = lookback or self.lookback
@@ -557,7 +560,8 @@ class AdaptiveMomentumStrategy(Strategy):
             scale *= 0.65
         if average_volatility >= self.stress_volatility:
             scale *= 0.75
-        if negative_votes / observed >= 0.50:
+        threshold = max(0.0, min(1.0, self.negative_vote_scale_fraction))
+        if negative_votes / observed >= threshold:
             scale *= 0.75
         return max(0.35, min(1.0, scale))
 

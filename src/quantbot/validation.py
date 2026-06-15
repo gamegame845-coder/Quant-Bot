@@ -412,6 +412,7 @@ def _walk_forward_validation(config: BacktestConfig, bars: list[Bar], timestamps
                 "maxDrawdown": metrics.get("max_drawdown", 0.0),
                 "sharpe": metrics.get("sharpe", 0.0),
                 "tradeCount": int(metrics.get("trade_count", len(segment.trades)) or 0),
+                "exposure": _exposure_payload(segment.equity_curve),
                 "benchmark": benchmark,
                 "excessReturn": excess_return,
                 "benchmarkEdge": benchmark_edge,
@@ -598,6 +599,7 @@ def _segment_payload(
         "metrics": _compact_metrics(result.metrics),
         "finalEquity": result.final_equity,
         "tradeCount": len(result.trades),
+        "exposure": _exposure_payload(result.equity_curve),
     }
     if config is not None and bars is not None:
         payload["benchmark"] = _benchmark_validation(config, bars, result)
@@ -607,6 +609,24 @@ def _segment_payload(
 def _compact_metrics(metrics: dict[str, float]) -> dict:
     keys = ["total_return", "annualized_return", "sharpe", "sortino", "calmar", "max_drawdown", "trade_count", "fees_paid", "turnover"]
     return {key: metrics.get(key, 0.0) for key in keys}
+
+
+def _exposure_payload(equity_curve: list[PortfolioSnapshot]) -> dict:
+    if not equity_curve:
+        return {
+            "averageGrossExposure": 0.0,
+            "medianGrossExposure": 0.0,
+            "highExposureRate": 0.0,
+            "lowExposureRate": 0.0,
+        }
+    gross = sorted(float(snapshot.gross_exposure or 0.0) for snapshot in equity_curve)
+    count = len(gross)
+    return {
+        "averageGrossExposure": sum(gross) / count,
+        "medianGrossExposure": gross[count // 2],
+        "highExposureRate": sum(1 for value in gross if value >= 0.70) / count,
+        "lowExposureRate": sum(1 for value in gross if value < 0.20) / count,
+    }
 
 
 def _regime_returns(bars: list[Bar], equity_curve: list[PortfolioSnapshot]) -> dict:
