@@ -233,6 +233,8 @@ class AdaptiveMomentumStrategy(Strategy):
     breadth_core_weight: float = 0.30
     satellite_core_weight: float = 0.00
     participation_floor_weight: float = 0.55
+    anchored_risk_on_gross_weight: float = 0.84
+    anchored_risk_on_participation_floor_weight: float = 0.60
     risk_off_weight: float = 0.45
     market_drawdown_window: int = 63
     stress_drawdown: float = 0.06
@@ -249,6 +251,7 @@ class AdaptiveMomentumStrategy(Strategy):
     leader_relative_weight: float = 0.10
     rsi_window: int = 14
     rsi_score_weight: float = 0.00
+    unanchored_rsi_score_weight: float = 0.20
     macd_score_weight: float = 0.00
     range_position_weight: float = 0.00
     long_momentum_weight: float = 0.58
@@ -256,8 +259,8 @@ class AdaptiveMomentumStrategy(Strategy):
     trend_gap_weight: float = 0.30
     volatility_penalty_weight: float = 0.22
     drawdown_penalty_weight: float = 0.22
-    core_symbols: tuple[str, ...] = ("SPY", "QQQ", "XLK", "SMH", "SCHD")
-    defensive_symbols: tuple[str, ...] = ("SPY", "QQQ", "SCHD", "TLT", "GLD")
+    core_symbols: tuple[str, ...] = ("SPY", "QQQ", "XLK", "SMH", "SCHD", "TLT", "GLD")
+    defensive_symbols: tuple[str, ...] = ("SPY", "QQQ", "SCHD", "TLT", "GLD", "005930.KS", "000660.KS", "051910.KS")
     stabilizer_symbols: tuple[str, ...] = ("SPY", "VTI", "SCHD", "TLT", "GLD", "IEF", "SHY")
 
     name = "adaptive_momentum"
@@ -334,7 +337,7 @@ class AdaptiveMomentumStrategy(Strategy):
                 + relative_strength * (0.22 if unanchored else 0.08)
                 + leader_momentum * self.leader_momentum_weight
                 + leader_relative_strength * self.leader_relative_weight
-                + rsi_score * self.rsi_score_weight
+                + rsi_score * (self.unanchored_rsi_score_weight if unanchored else self.rsi_score_weight)
                 + macd_score * self.macd_score_weight
                 + range_position * self.range_position_weight
                 + quality_sharpe * (0.025 if unanchored else 0.010)
@@ -346,6 +349,13 @@ class AdaptiveMomentumStrategy(Strategy):
                 rows.append((symbol, score))
 
         base_gross = self.gross_weight if risk_on else min(self.gross_weight, self.risk_off_weight)
+        participation_floor_weight = self.participation_floor_weight
+        if risk_on and not unanchored:
+            base_gross = max(base_gross, self.anchored_risk_on_gross_weight)
+            participation_floor_weight = max(
+                participation_floor_weight,
+                self.anchored_risk_on_participation_floor_weight,
+            )
         if unanchored:
             base_gross *= self.unanchored_gross_scale
         gross_weight = base_gross * exposure_scale
@@ -389,9 +399,9 @@ class AdaptiveMomentumStrategy(Strategy):
                 continue
             targets[symbol] = existing + target
             remaining -= target
-        if risk_on and self.participation_floor_weight > 0:
+        if risk_on and participation_floor_weight > 0:
             current_gross = sum(targets.values())
-            floor = min(gross_weight, max(0.0, self.participation_floor_weight))
+            floor = min(gross_weight, max(0.0, participation_floor_weight))
             if current_gross < floor:
                 targets = self._merge_targets(
                     targets,

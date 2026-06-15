@@ -128,18 +128,39 @@ class StrategyTests(unittest.TestCase):
         )
         targets = strategy.generate_targets(context)
 
-        self.assertGreaterEqual(sum(targets.values()), 0.55)
-        self.assertLessEqual(sum(targets.values()), 0.800001)
+        self.assertGreaterEqual(sum(targets.values()), strategy.anchored_risk_on_participation_floor_weight)
+        self.assertLessEqual(sum(targets.values()), strategy.anchored_risk_on_gross_weight + 0.000001)
         self.assertTrue(all(value <= 0.250001 for value in targets.values()))
 
+    def test_adaptive_momentum_keeps_korea_defensive_fallback_in_risk_off(self):
+        symbols = ["005930.KS", "000660.KS", "051910.KS"]
+        history = _trend_history(
+            symbols,
+            rows=280,
+            drifts={"005930.KS": -0.0010, "000660.KS": 0.0020, "051910.KS": 0.0018},
+        )
+        context = StrategyContext(
+            timestamp=max(values[-1].timestamp for values in history.values()),
+            step=280,
+            history=history,
+            positions={symbol: Position(symbol) for symbol in history},
+            cash=1_000,
+            equity=1_000,
+        )
+        strategy = create_strategy("adaptive_momentum", rebalance_every=1)
+        targets = strategy.generate_targets(context)
 
-def _trend_history(symbols: list[str], rows: int) -> dict[str, list[Bar]]:
+        self.assertGreater(sum(targets.values()), 0.0)
+        self.assertTrue(set(symbol for symbol, value in targets.items() if value > 0).issubset({"000660.KS", "051910.KS"}))
+
+
+def _trend_history(symbols: list[str], rows: int, drifts: dict[str, float] | None = None) -> dict[str, list[Bar]]:
     start = datetime(2024, 1, 1, tzinfo=UTC)
     history: dict[str, list[Bar]] = {}
     for index, symbol in enumerate(symbols):
         series = []
         base = 100.0 + index * 5.0
-        drift = 0.0015 + index * 0.0002
+        drift = drifts.get(symbol, 0.0015 + index * 0.0002) if drifts else 0.0015 + index * 0.0002
         for row in range(rows):
             close = base * ((1.0 + drift) ** row)
             series.append(
