@@ -235,14 +235,14 @@ class AdaptiveMomentumStrategy(Strategy):
     stress_drawdown: float = 0.06
     stress_volatility: float = 0.25
     minimum_score: float = 0.02
-    unanchored_gross_scale: float = 0.35
+    unanchored_gross_scale: float = 0.60
     unanchored_minimum_score: float = 0.08
     unanchored_minimum_momentum: float = 0.03
     relative_strength_floor: float = -0.02
     quality_sharpe_floor: float = -0.10
     max_entry_drawdown: float = 0.12
     allocation_power: float = 1.00
-    leader_momentum_weight: float = 0.10
+    leader_momentum_weight: float = 0.20
     leader_relative_weight: float = 0.10
     core_symbols: tuple[str, ...] = ("SPY", "QQQ", "XLK", "SMH", "SCHD")
     defensive_symbols: tuple[str, ...] = ("SPY", "QQQ", "SCHD", "TLT", "GLD")
