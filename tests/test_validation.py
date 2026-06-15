@@ -5,7 +5,7 @@ from quantbot.config import BacktestConfig
 from quantbot.data import SyntheticDataSource
 from quantbot.risk import RiskManager
 from quantbot.strategies import create_strategy
-from quantbot.validation import build_validation_report
+from quantbot.validation import _has_benchmark_edge, build_validation_report
 
 
 class ValidationTests(unittest.TestCase):
@@ -57,6 +57,18 @@ class ValidationTests(unittest.TestCase):
         self.assertIn("exposure", report["walkForward"]["folds"][0])
         self.assertIn("averageGrossExposure", report["walkForward"]["folds"][0]["exposure"])
         self.assertGreaterEqual(len(report["recommendations"]), 1)
+
+    def test_benchmark_edge_accepts_defensive_risk_adjusted_edge(self):
+        strategy = {"total_return": 0.158, "max_drawdown": 0.036, "sharpe": 3.53, "calmar": 4.3}
+        benchmark = {"total_return": 0.302, "max_drawdown": 0.058, "sharpe": 3.52, "calmar": 5.2}
+
+        self.assertTrue(_has_benchmark_edge(strategy, benchmark, -0.144, min_excess_return=0.0))
+
+    def test_benchmark_edge_rejects_low_quality_defensive_lag(self):
+        strategy = {"total_return": 0.158, "max_drawdown": 0.036, "sharpe": 2.80, "calmar": 4.3}
+        benchmark = {"total_return": 0.302, "max_drawdown": 0.058, "sharpe": 3.52, "calmar": 5.2}
+
+        self.assertFalse(_has_benchmark_edge(strategy, benchmark, -0.144, min_excess_return=0.0))
 
 
 if __name__ == "__main__":

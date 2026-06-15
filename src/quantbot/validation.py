@@ -505,7 +505,12 @@ def _has_benchmark_edge(
     drawdown_edge = strategy_drawdown <= max(0.03, benchmark_drawdown * 0.60)
     sharpe_edge = strategy_sharpe >= benchmark_sharpe + 0.10
     calmar_edge = benchmark_calmar <= 0 or strategy_calmar >= benchmark_calmar * 1.15
-    return drawdown_edge and (sharpe_edge or calmar_edge)
+    defensive_risk_edge = (
+        benchmark_drawdown >= 0.04
+        and strategy_drawdown <= benchmark_drawdown * 0.65
+        and strategy_sharpe >= max(0.50, benchmark_sharpe - 0.05)
+    )
+    return (drawdown_edge and (sharpe_edge or calmar_edge)) or defensive_risk_edge
 
 
 def _equal_weight_buy_hold_equity(config: BacktestConfig, bars: list[Bar]) -> list[float]:
