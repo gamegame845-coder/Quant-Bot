@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 from quantbot.config import BacktestConfig
 from quantbot.data import SyntheticDataSource
 from quantbot.models import Bar
-from quantbot.robustness import RobustnessScenario, _filter_scenario_bars, build_robustness_report
+from quantbot.robustness import RobustnessScenario, _filter_scenario_bars, _recommendations, build_robustness_report
 
 
 class RobustnessTests(unittest.TestCase):
@@ -83,6 +83,36 @@ class RobustnessTests(unittest.TestCase):
         self.assertEqual(rows["primary"]["warmupRows"], 0)
         self.assertGreater(rows["recent_80"]["warmupRows"], 0)
         self.assertGreater(rows["recent_60"]["warmupRows"], rows["recent_80"]["warmupRows"])
+
+    def test_recommendations_surface_concentrated_benchmark_driver(self):
+        rows = [
+            {
+                "name": "recent_80",
+                "required": True,
+                "available": True,
+                "passed": False,
+                "failedBlockers": ["holdout_benchmark_outperformance"],
+                "validationDiagnostics": {
+                    "holdout": {
+                        "benchmarkExcessReturn": -0.765,
+                        "benchmarkProfile": {
+                            "topContributorSymbol": "000660.KS",
+                            "topContributorContribution": 0.485,
+                            "topThreeContribution": 0.791,
+                        },
+                    },
+                    "walkForward": {},
+                },
+            }
+        ]
+
+        notes = _recommendations(rows, False, True, "risk_adjusted", -0.10)
+
+        concentration_notes = [note for note in notes if note.startswith("Benchmark concentration diagnostics:")]
+        self.assertEqual(len(concentration_notes), 1)
+        self.assertIn("000660.KS", concentration_notes[0])
+        self.assertIn("48.50%", concentration_notes[0])
+        self.assertIn("79.10%", concentration_notes[0])
 
 def _bar(timestamp: datetime, symbol: str, close: float) -> Bar:
     return Bar(

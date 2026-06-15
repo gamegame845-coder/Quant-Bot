@@ -517,6 +517,7 @@ def _recommendations(
         names = ", ".join(row["name"] for row in weak_required[:4])
         notes.append(f"Required scenarios still have benchmark blockers to reduce: {names}.")
         benchmark_gap_notes = []
+        concentration_notes = []
         for row in weak_required[:3]:
             diagnostics = row.get("validationDiagnostics", {})
             holdout = diagnostics.get("holdout", {})
@@ -525,6 +526,9 @@ def _recommendations(
                 benchmark_gap_notes.append(
                     f"{row['name']} holdout excess {float(holdout.get('benchmarkExcessReturn', 0.0) or 0.0):.2%}"
                 )
+                concentration_note = _benchmark_concentration_note(row)
+                if concentration_note:
+                    concentration_notes.append(concentration_note)
             if "walk_forward_excess" in row.get("failedBlockers", []):
                 benchmark_gap_notes.append(
                     f"{row['name']} walk edge {float(walk_forward.get('benchmarkEdgeRate', 0.0) or 0.0):.0%}, "
@@ -532,12 +536,28 @@ def _recommendations(
                 )
         if benchmark_gap_notes:
             notes.append("Benchmark gap diagnostics: " + "; ".join(benchmark_gap_notes) + ".")
+        if concentration_notes:
+            notes.append("Benchmark concentration diagnostics: " + "; ".join(concentration_notes))
     if weak_subuniverses:
         names = ", ".join(row["name"] for row in weak_subuniverses[:4])
         notes.append(
             "Sub-universe weakness detected; keep allocation capped or exclude "
             f"until improved: {names}."
         )
+        subuniverse_concentration_notes = [
+            note
+            for row in weak_subuniverses[:3]
+            if any(
+                blocker in row.get("failedBlockers", [])
+                for blocker in ("benchmark_outperformance", "holdout_benchmark_outperformance", "walk_forward_excess")
+            )
+            for note in [_benchmark_concentration_note(row)]
+            if note
+        ]
+        if subuniverse_concentration_notes:
+            notes.append(
+                "Sub-universe concentration diagnostics: " + "; ".join(subuniverse_concentration_notes)
+            )
     if not edge_confirmed:
         notes.append(
             "Benchmark edge is not broad enough yet; keep comparing against "
@@ -553,3 +573,20 @@ def _recommendations(
     if not notes:
         notes.append("Run this gate repeatedly with fresh market data before increasing paper allocation.")
     return notes
+
+
+def _benchmark_concentration_note(row: dict) -> str:
+    diagnostics = row.get("validationDiagnostics", {})
+    holdout = diagnostics.get("holdout", {})
+    profile = holdout.get("benchmarkProfile", {})
+    symbol = str(profile.get("topContributorSymbol", "") or "")
+    top_contribution = float(profile.get("topContributorContribution", 0.0) or 0.0)
+    top_three_contribution = float(profile.get("topThreeContribution", 0.0) or 0.0)
+    if not symbol:
+        return ""
+    if abs(top_contribution) < 0.10 and abs(top_three_contribution) < 0.35:
+        return ""
+    return (
+        f"{row['name']} holdout top driver {symbol} contributed {top_contribution:.2%}; "
+        f"top three contributed {top_three_contribution:.2%}."
+    )

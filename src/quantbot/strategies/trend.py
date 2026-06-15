@@ -251,10 +251,10 @@ class AdaptiveMomentumStrategy(Strategy):
     relative_strength_floor: float = -0.02
     quality_sharpe_floor: float = -0.10
     max_entry_drawdown: float = 0.12
-    breakout_entry_drawdown: float = 0.25
-    breakout_entry_min_momentum: float = 0.50
-    breakout_entry_min_short_momentum: float = 0.20
-    breakout_entry_min_trend_gap: float = 0.30
+    breakout_entry_drawdown: float = 0.30
+    breakout_entry_min_momentum: float = 0.30
+    breakout_entry_min_short_momentum: float = 0.10
+    breakout_entry_min_trend_gap: float = 0.15
     allocation_power: float = 1.30
     leader_momentum_weight: float = 0.30
     leader_relative_weight: float = 0.10
