@@ -224,6 +224,50 @@ class StrategyTests(unittest.TestCase):
         self.assertLessEqual(capped_targets.get("GLD", 0.0), 0.100001)
         self.assertGreaterEqual(sum(capped_targets.values()), sum(baseline_targets.values()) - 0.05)
 
+    def test_adaptive_momentum_can_relax_drawdown_scale_during_confirmed_recovery(self):
+        symbols = ["SPY", "QQQ", "XLK"]
+        history = _recovery_history(symbols)
+        context = StrategyContext(
+            timestamp=max(values[-1].timestamp for values in history.values()),
+            step=280,
+            history=history,
+            positions={symbol: Position(symbol) for symbol in history},
+            cash=1_000,
+            equity=1_000,
+        )
+        baseline = create_strategy("adaptive_momentum", rebalance_every=1)
+        recovery = create_strategy(
+            "adaptive_momentum",
+            rebalance_every=1,
+            recovery_drawdown_scale=0.85,
+            recovery_momentum_threshold=0.05,
+            recovery_trend_gap_threshold=0.01,
+        )
+
+        self.assertGreater(recovery._market_exposure_scale(context, symbols), baseline._market_exposure_scale(context, symbols))
+
+    def test_adaptive_momentum_keeps_drawdown_scale_when_recovery_is_not_confirmed(self):
+        symbols = ["SPY", "QQQ", "XLK"]
+        history = _recovery_history(symbols, rebound=-0.004)
+        context = StrategyContext(
+            timestamp=max(values[-1].timestamp for values in history.values()),
+            step=280,
+            history=history,
+            positions={symbol: Position(symbol) for symbol in history},
+            cash=1_000,
+            equity=1_000,
+        )
+        baseline = create_strategy("adaptive_momentum", rebalance_every=1)
+        recovery = create_strategy(
+            "adaptive_momentum",
+            rebalance_every=1,
+            recovery_drawdown_scale=0.85,
+            recovery_momentum_threshold=0.05,
+            recovery_trend_gap_threshold=0.01,
+        )
+
+        self.assertEqual(recovery._market_exposure_scale(context, symbols), baseline._market_exposure_scale(context, symbols))
+
 
 def _trend_history(symbols: list[str], rows: int, drifts: dict[str, float] | None = None) -> dict[str, list[Bar]]:
     start = datetime(2024, 1, 1, tzinfo=UTC)
@@ -234,6 +278,35 @@ def _trend_history(symbols: list[str], rows: int, drifts: dict[str, float] | Non
         drift = drifts.get(symbol, 0.0015 + index * 0.0002) if drifts else 0.0015 + index * 0.0002
         for row in range(rows):
             close = base * ((1.0 + drift) ** row)
+            series.append(
+                Bar(
+                    timestamp=start + timedelta(days=row),
+                    symbol=symbol,
+                    open=close * 0.999,
+                    high=close * 1.004,
+                    low=close * 0.996,
+                    close=close,
+                    volume=1_000_000,
+                )
+            )
+        history[symbol] = series
+    return history
+
+
+def _recovery_history(symbols: list[str], rebound: float = 0.003) -> dict[str, list[Bar]]:
+    start = datetime(2024, 1, 1, tzinfo=UTC)
+    history: dict[str, list[Bar]] = {}
+    for index, symbol in enumerate(symbols):
+        series = []
+        close = 100.0 + index * 5.0
+        for row in range(280):
+            if row < 190:
+                drift = 0.0008
+            elif row < 230:
+                drift = -0.006
+            else:
+                drift = rebound
+            close *= 1.0 + drift
             series.append(
                 Bar(
                     timestamp=start + timedelta(days=row),

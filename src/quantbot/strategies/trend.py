@@ -238,6 +238,10 @@ class AdaptiveMomentumStrategy(Strategy):
     risk_off_weight: float = 0.45
     market_drawdown_window: int = 63
     stress_drawdown: float = 0.06
+    stress_drawdown_scale: float = 0.65
+    recovery_drawdown_scale: float = 0.80
+    recovery_momentum_threshold: float = 0.12
+    recovery_trend_gap_threshold: float = 0.02
     stress_volatility: float = 0.25
     minimum_score: float = 0.03
     unanchored_gross_scale: float = 0.60
@@ -571,6 +575,8 @@ class AdaptiveMomentumStrategy(Strategy):
             proxies = active[: min(3, len(active))]
         drawdowns = []
         volatilities = []
+        momentums = []
+        trend_gaps = []
         negative_votes = 0
         observed = 0
         for symbol in proxies:
@@ -585,6 +591,8 @@ class AdaptiveMomentumStrategy(Strategy):
             trend_gap = closes[-1] / trend - 1.0
             if momentum < -0.02 or trend_gap < -0.04:
                 negative_votes += 1
+            momentums.append(momentum)
+            trend_gaps.append(trend_gap)
             drawdowns.append(max_drawdown(closes[-self.market_drawdown_window :]))
             recent_returns = returns(closes[-(self.vol_window + 1) :])
             if recent_returns:
@@ -596,8 +604,17 @@ class AdaptiveMomentumStrategy(Strategy):
         scale = 1.0
         average_drawdown = sum(drawdowns) / len(drawdowns) if drawdowns else 0.0
         average_volatility = sum(volatilities) / len(volatilities) if volatilities else 0.0
+        average_momentum = sum(momentums) / len(momentums) if momentums else 0.0
+        average_trend_gap = sum(trend_gaps) / len(trend_gaps) if trend_gaps else 0.0
         if average_drawdown >= self.stress_drawdown:
-            scale *= 0.65
+            drawdown_scale = self.stress_drawdown_scale
+            if (
+                negative_votes == 0
+                and average_momentum > self.recovery_momentum_threshold
+                and average_trend_gap > self.recovery_trend_gap_threshold
+            ):
+                drawdown_scale = max(drawdown_scale, self.recovery_drawdown_scale)
+            scale *= max(0.0, min(1.0, drawdown_scale))
         if average_volatility >= self.stress_volatility:
             scale *= 0.75
         threshold = max(0.0, min(1.0, self.negative_vote_scale_fraction))

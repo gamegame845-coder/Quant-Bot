@@ -279,6 +279,8 @@ def _default_robustness_candidates(strategy: str) -> list[tuple[str, dict]]:
         ("risk_on_defensive_cap_08", {"risk_on_defensive_max_weight": 0.08}),
         ("risk_on_defensive_cap_15", {"risk_on_defensive_max_weight": 0.15}),
         ("risk_on_defensive_uncapped", {"risk_on_defensive_max_weight": 0.25}),
+        ("recovery_drawdown_65", {"recovery_drawdown_scale": 0.65}),
+        ("recovery_drawdown_85", {"recovery_drawdown_scale": 0.85}),
         ("breadth_25", {"breadth_core_weight": 0.25}),
         ("breadth_35", {"breadth_core_weight": 0.35}),
         ("top3", {"top_k": 3}),

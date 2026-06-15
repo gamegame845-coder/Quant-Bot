@@ -45,6 +45,9 @@ class WebDashboardTests(unittest.TestCase):
         adaptive = next(item for item in payload["strategies"] if item["name"] == "adaptive_momentum")
         adaptive_params = {item["name"]: item["value"] for item in adaptive["params"]}
         self.assertEqual(adaptive_params["risk_on_defensive_max_weight"], 0.12)
+        self.assertEqual(adaptive_params["recovery_drawdown_scale"], 0.80)
+        self.assertEqual(adaptive_params["recovery_momentum_threshold"], 0.12)
+        self.assertEqual(adaptive_params["recovery_trend_gap_threshold"], 0.02)
 
     def test_dashboard_backtest_returns_serialized_result(self):
         root = Path.cwd()
