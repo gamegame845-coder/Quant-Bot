@@ -1112,8 +1112,9 @@ def build_data_source(config: BacktestConfig):
             raise ValueError("내 파일을 쓰려면 가격 파일 위치가 필요합니다")
         return CsvDataSource(config.csv_path)
     if config.source == "yahoo":
+        today = datetime.now(tz=UTC).date().isoformat()
         start = (datetime.now(tz=UTC) - timedelta(days=max(int(config.rows * 1.5), 365))).date().isoformat()
-        return YahooFinanceSource(start=start)
+        return YahooFinanceSource(start=start, end=today)
     if config.source == "ccxt":
         return CcxtOhlcvSource(limit=config.rows)
     if config.source == "auto":
@@ -1400,7 +1401,7 @@ def strategy_param_schema(name: str) -> list[dict]:
             {"name": "participation_floor_weight", "type": "number", "value": 0.75},
             {"name": "unanchored_participation_floor_weight", "type": "number", "value": 0.55},
             {"name": "anchored_risk_on_participation_floor_weight", "type": "number", "value": 0.85},
-            {"name": "risk_off_weight", "type": "number", "value": 0.45},
+            {"name": "risk_off_weight", "type": "number", "value": 0.75},
             {"name": "rebalance_every", "type": "number", "value": 20},
             {"name": "market_drawdown_window", "type": "number", "value": 63},
             {"name": "stress_drawdown", "type": "number", "value": 0.06},
@@ -1408,6 +1409,8 @@ def strategy_param_schema(name: str) -> list[dict]:
             {"name": "recovery_drawdown_scale", "type": "number", "value": 0.90},
             {"name": "recovery_momentum_threshold", "type": "number", "value": 0.10},
             {"name": "recovery_trend_gap_threshold", "type": "number", "value": 0.01},
+            {"name": "minimum_exposure_scale", "type": "number", "value": 0.35},
+            {"name": "korea_minimum_exposure_scale", "type": "number", "value": 0.35},
             {"name": "stress_volatility", "type": "number", "value": 0.25},
             {"name": "minimum_score", "type": "number", "value": 0.03},
             {"name": "unanchored_gross_scale", "type": "number", "value": 0.6},

@@ -53,6 +53,7 @@ class DataQualityReport:
     input_rows: int
     output_rows: int
     rejected_rows: int
+    repaired_rows: int
     duplicate_rows: int
     stale_symbols: list[str]
     warnings: list[str]
@@ -71,6 +72,7 @@ def clean_bars(
     seen = set()
     clean: list[Bar] = []
     rejected = 0
+    repaired = 0
     duplicates = 0
     warnings = []
     latest_by_symbol: dict[str, datetime] = {}
@@ -81,18 +83,24 @@ def clean_bars(
             duplicates += 1
             continue
         seen.add(key)
+        normalized_bar, was_repaired = _normalize_ohlc_bounds(bar)
+        if was_repaired:
+            repaired += 1
         try:
-            bar.validate()
+            normalized_bar.validate()
         except ValueError as exc:
             rejected += 1
             warnings.append(str(exc))
             continue
-        if bar.volume < 0:
+        if normalized_bar.volume < 0:
             rejected += 1
-            warnings.append(f"Volume is negative for {bar.symbol} at {bar.timestamp}")
+            warnings.append(f"Volume is negative for {normalized_bar.symbol} at {normalized_bar.timestamp}")
             continue
-        clean.append(bar)
-        latest_by_symbol[bar.symbol] = max(latest_by_symbol.get(bar.symbol, bar.timestamp), bar.timestamp)
+        clean.append(normalized_bar)
+        latest_by_symbol[normalized_bar.symbol] = max(
+            latest_by_symbol.get(normalized_bar.symbol, normalized_bar.timestamp),
+            normalized_bar.timestamp,
+        )
 
     clean.sort(key=lambda item: (item.timestamp, item.symbol))
     stale_symbols: list[str] = []
@@ -110,9 +118,32 @@ def clean_bars(
         input_rows=len(bars),
         output_rows=len(clean),
         rejected_rows=rejected,
+        repaired_rows=repaired,
         duplicate_rows=duplicates,
         stale_symbols=sorted(stale_symbols),
         warnings=warnings[:20],
+    )
+
+
+def _normalize_ohlc_bounds(bar: Bar) -> tuple[Bar, bool]:
+    values = [bar.open, bar.high, bar.low, bar.close]
+    if any(value <= 0 for value in values):
+        return bar, False
+    high = max(values)
+    low = min(values)
+    if high == bar.high and low == bar.low:
+        return bar, False
+    return (
+        Bar(
+            timestamp=bar.timestamp,
+            symbol=bar.symbol,
+            open=bar.open,
+            high=high,
+            low=low,
+            close=bar.close,
+            volume=bar.volume,
+        ),
+        True,
     )
 
 

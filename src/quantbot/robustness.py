@@ -177,7 +177,7 @@ def _run_scenario(config: BacktestConfig, bars: list, scenario: RobustnessScenar
         warmup_rows=_strategy_required_bars(scenario_config),
     )
     result = _run_warm_backtest(scenario_config, warmup_bars, scenario_bars)
-    validation = build_validation_report(scenario_config, scenario_bars, result)
+    validation = build_validation_report(scenario_config, scenario_bars, result, warmup_bars=warmup_bars)
     metrics = _compact_metrics(result.metrics)
     exposure = _exposure_stats(result)
     failed_blockers = [
@@ -345,6 +345,8 @@ def _validation_diagnostics(validation: dict) -> dict:
     holdout_benchmark = holdout_test.get("benchmark", {})
     holdout_benchmark_metrics = holdout_benchmark.get("metrics", {})
     walk_forward = validation.get("walkForward", {})
+    stress = validation.get("stress", {})
+    stress_metrics = stress.get("metrics", {})
     failed_blockers = [
         {
             "key": check.get("key", ""),
@@ -396,6 +398,16 @@ def _validation_diagnostics(validation: dict) -> dict:
             "averageDrawdown": float(walk_forward.get("averageDrawdown", 0.0) or 0.0),
             "averageBenchmarkDrawdown": float(walk_forward.get("averageBenchmarkDrawdown", 0.0) or 0.0),
             "folds": folds,
+        },
+        "stress": {
+            "available": bool(stress.get("available", False)),
+            "feeBps": float(stress.get("feeBps", 0.0) or 0.0),
+            "slippageBps": float(stress.get("slippageBps", 0.0) or 0.0),
+            "returnDrag": float(stress.get("returnDrag", 0.0) or 0.0),
+            "totalReturn": float(stress_metrics.get("total_return", 0.0) or 0.0),
+            "maxDrawdown": float(stress_metrics.get("max_drawdown", 0.0) or 0.0),
+            "tradeCount": float(stress_metrics.get("trade_count", 0.0) or 0.0),
+            "turnover": float(stress_metrics.get("turnover", 0.0) or 0.0),
         },
     }
 

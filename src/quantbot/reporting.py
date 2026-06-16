@@ -13,6 +13,7 @@ def write_result(
     output_prefix: str | Path,
     validation: dict | None = None,
     robustness: dict | None = None,
+    data_quality: dict | None = None,
 ) -> dict[str, Path]:
     prefix = Path(output_prefix)
     prefix.parent.mkdir(parents=True, exist_ok=True)
@@ -27,7 +28,7 @@ def write_result(
     if robustness:
         paths["robustness_json"] = prefix.with_suffix(".robustness.json")
         paths["robustness_csv"] = prefix.with_suffix(".robustness.csv")
-    write_json(result, paths["json"], validation, robustness)
+    write_json(result, paths["json"], validation, robustness, data_quality)
     write_equity_csv(result, paths["csv"])
     write_html(result, paths["html"], validation, robustness)
     if validation:
@@ -44,6 +45,7 @@ def write_json(
     path: str | Path,
     validation: dict | None = None,
     robustness: dict | None = None,
+    data_quality: dict | None = None,
 ) -> None:
     payload = {
         "strategy": result.strategy_name,
@@ -57,6 +59,8 @@ def write_json(
         payload["validation"] = validation
     if robustness:
         payload["robustness"] = robustness
+    if data_quality:
+        payload["dataQuality"] = data_quality
     Path(path).write_text(json.dumps(payload, indent=2), encoding="utf-8")
 
 

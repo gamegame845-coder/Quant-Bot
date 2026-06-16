@@ -101,6 +101,8 @@ class YahooFinanceSource:
     cache_dir: str | Path | None = None
     timeout: int = 10
     auto_adjust: bool = True
+    include_partial_daily: bool = False
+    clock: datetime | None = None
 
     def fetch(self, symbols: list[str]) -> list[Bar]:
         try:
@@ -140,6 +142,14 @@ class YahooFinanceSource:
                 timestamp = index.to_pydatetime()
                 if timestamp.tzinfo is None:
                     timestamp = timestamp.replace(tzinfo=UTC)
+                if _should_skip_partial_daily_bar(
+                    timestamp,
+                    self.interval,
+                    include_partial_daily=self.include_partial_daily,
+                    end=self.end,
+                    now=self.clock or datetime.now(tz=UTC),
+                ):
+                    continue
                 open_price = _row_float(row, "Open")
                 high = _row_float(row, "High")
                 low = _row_float(row, "Low")
@@ -175,6 +185,23 @@ def _row_float(row, key: str) -> float | None:
     if math.isnan(number):
         return None
     return number
+
+
+def _should_skip_partial_daily_bar(
+    timestamp: datetime,
+    interval: str,
+    *,
+    include_partial_daily: bool,
+    end: str | None,
+    now: datetime,
+) -> bool:
+    if include_partial_daily or end is not None or interval.lower() not in {"1d", "1day"}:
+        return False
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=UTC)
+    if timestamp.tzinfo is None:
+        timestamp = timestamp.replace(tzinfo=UTC)
+    return timestamp.astimezone(UTC).date() >= now.astimezone(UTC).date()
 
 
 @dataclass

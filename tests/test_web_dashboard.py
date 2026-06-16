@@ -3,10 +3,12 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
+from quantbot.config import BacktestConfig
 from quantbot.cli import _trim_bars_to_recent_rows
 from quantbot.models import Bar
 from quantbot.web.server import (
     build_bootstrap_payload,
+    build_data_source,
     build_goal_plan,
     list_reports,
     run_market_trend,
@@ -47,10 +49,13 @@ class WebDashboardTests(unittest.TestCase):
         self.assertEqual(adaptive_params["participation_floor_weight"], 0.75)
         self.assertEqual(adaptive_params["unanchored_participation_floor_weight"], 0.55)
         self.assertEqual(adaptive_params["anchored_risk_on_participation_floor_weight"], 0.85)
+        self.assertEqual(adaptive_params["risk_off_weight"], 0.75)
         self.assertEqual(adaptive_params["risk_on_defensive_max_weight"], 0.15)
         self.assertEqual(adaptive_params["recovery_drawdown_scale"], 0.90)
         self.assertEqual(adaptive_params["recovery_momentum_threshold"], 0.10)
         self.assertEqual(adaptive_params["recovery_trend_gap_threshold"], 0.01)
+        self.assertEqual(adaptive_params["minimum_exposure_scale"], 0.35)
+        self.assertEqual(adaptive_params["korea_minimum_exposure_scale"], 0.35)
         self.assertEqual(adaptive_params["korea_unanchored_gross_scale"], 0.75)
         self.assertEqual(adaptive_params["korea_breadth_allocation_power"], 2.50)
         self.assertEqual(adaptive_params["breakout_entry_drawdown"], 0.30)
@@ -94,6 +99,11 @@ class WebDashboardTests(unittest.TestCase):
                 self.assertEqual({symbol: len(rows) for symbol, rows in by_symbol.items()}, {"SPY": 3, "005930.KS": 3})
                 self.assertEqual([bar.close for bar in by_symbol["SPY"]], [103, 104, 105])
                 self.assertEqual([bar.close for bar in by_symbol["005930.KS"]], [203, 204, 205])
+
+    def test_yahoo_backtest_source_requests_closed_daily_window(self):
+        source = build_data_source(BacktestConfig(source="yahoo", symbols=["SPY"], rows=120))
+        self.assertIsNotNone(source.end)
+        self.assertFalse(source.include_partial_daily)
 
     def test_dashboard_paper_plan_is_dry_by_default(self):
         payload = {

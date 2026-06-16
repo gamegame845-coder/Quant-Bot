@@ -122,7 +122,7 @@ def _run_backtest(config: BacktestConfig, output_prefix: str) -> None:
     result = backtester.run(bars, strategy)
     validation = build_validation_report(config, bars, result)
     robustness = build_robustness_report(config, bars)
-    paths = write_result(result, output_prefix, validation, robustness)
+    paths = write_result(result, output_prefix, validation, robustness, data_quality=_data_quality_payload(quality))
     print(f"Strategy: {result.strategy_name}")
     print(f"Initial capital: {result.initial_capital:,.2f}")
     print(f"Final equity: {result.final_equity:,.2f}")
@@ -135,8 +135,7 @@ def _run_backtest(config: BacktestConfig, output_prefix: str) -> None:
         "Robust paper ready: "
         f"{robustness['readyForRobustPaper']} / edge: {robustness['edgeConfirmed']} / score: {robustness['score']}"
     )
-    if quality.rejected_rows:
-        print(f"Data quality: rejected_rows={quality.rejected_rows}")
+    _print_data_quality(quality)
     print("Reports:")
     for report_type, path in paths.items():
         print(f"  {report_type}: {path}")
@@ -152,6 +151,7 @@ def _run_robust_sweep(config: BacktestConfig, raw_candidates: list[str], output_
     payload = {
         "strategy": config.strategy,
         "symbols": config.symbols,
+        "dataQuality": _data_quality_payload(quality),
         "rows": [asdict(row) for row in rows],
         "improved": [asdict(row) for row in rows if row.improved],
     }
@@ -171,9 +171,32 @@ def _run_robust_sweep(config: BacktestConfig, raw_candidates: list[str], output_
             f"fails={row.failed_blocker_count}/{row.required_benchmark_blocker_count} gross={row.average_gross_exposure:.0%}"
             f"{reason}"
         )
-    if quality.rejected_rows:
-        print(f"Data quality: rejected_rows={quality.rejected_rows}")
+    _print_data_quality(quality)
     print(f"Saved sweep: {path}")
+
+
+def _data_quality_payload(quality) -> dict:
+    payload = asdict(quality)
+    payload["ok"] = quality.ok
+    return payload
+
+
+def _print_data_quality(quality) -> None:
+    if (
+        not quality.rejected_rows
+        and not quality.repaired_rows
+        and not quality.duplicate_rows
+        and not quality.stale_symbols
+        and not quality.warnings
+    ):
+        return
+    print(
+        "Data quality: "
+        f"rejected_rows={quality.rejected_rows} repaired_rows={quality.repaired_rows} duplicates={quality.duplicate_rows} "
+        f"stale={len(quality.stale_symbols)} ok={quality.ok}"
+    )
+    for warning in quality.warnings[:5]:
+        print(f"  warning: {warning}")
 
 
 def _run_paper_plan(config: BacktestConfig, state_path: str) -> None:
@@ -218,8 +241,9 @@ def _build_data_source(config: BacktestConfig):
             raise ValueError("csv source needs csv_path")
         return CsvDataSource(config.csv_path)
     if config.source == "yahoo":
+        today = datetime.now(tz=UTC).date().isoformat()
         start = (datetime.now(tz=UTC) - timedelta(days=max(int(config.rows * 1.5), 365))).date().isoformat()
-        return YahooFinanceSource(start=start)
+        return YahooFinanceSource(start=start, end=today)
     if config.source == "ccxt":
         return CcxtOhlcvSource(limit=config.rows)
     raise ValueError(f"Unknown source: {config.source}")

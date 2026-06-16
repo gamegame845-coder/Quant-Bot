@@ -236,13 +236,15 @@ class AdaptiveMomentumStrategy(Strategy):
     unanchored_participation_floor_weight: float = 0.55
     anchored_risk_on_gross_weight: float = 0.86
     anchored_risk_on_participation_floor_weight: float = 0.85
-    risk_off_weight: float = 0.45
+    risk_off_weight: float = 0.75
     market_drawdown_window: int = 63
     stress_drawdown: float = 0.06
     stress_drawdown_scale: float = 0.65
     recovery_drawdown_scale: float = 0.90
     recovery_momentum_threshold: float = 0.10
     recovery_trend_gap_threshold: float = 0.01
+    minimum_exposure_scale: float = 0.35
+    korea_minimum_exposure_scale: float = 0.35
     stress_volatility: float = 0.25
     minimum_score: float = 0.03
     unanchored_gross_scale: float = 0.60
@@ -664,7 +666,8 @@ class AdaptiveMomentumStrategy(Strategy):
         threshold = max(0.0, min(1.0, self.negative_vote_scale_fraction))
         if negative_votes / observed >= threshold:
             scale *= 0.75
-        return max(0.35, min(1.0, scale))
+        floor = self.korea_minimum_exposure_scale if self._is_korea_universe(active) else self.minimum_exposure_scale
+        return max(max(0.0, min(1.0, floor)), min(1.0, scale))
 
     def _is_korea_universe(self, active: list[str]) -> bool:
         return bool(active) and all(symbol.endswith((".KS", ".KQ")) for symbol in active)

@@ -8,6 +8,7 @@ from unittest.mock import patch
 from quantbot.accounting import AccountLedger
 from quantbot.config import BacktestConfig
 from quantbot.data import CorporateAction, SyntheticDataSource, adjust_for_splits, clean_bars, dividend_events
+from quantbot.data.sources import _should_skip_partial_daily_bar
 from quantbot.execution import (
     OrderBook,
     OrderBookLevel,
@@ -59,16 +60,58 @@ class OperationalLayerTests(unittest.TestCase):
             Bar(datetime(2026, 1, 1, tzinfo=UTC), "AAPL", 100, 105, 95, 102, 1000),
             Bar(datetime(2026, 1, 2, tzinfo=UTC), "AAPL", -1, 105, 95, 102, 1000),
             Bar(datetime(2026, 1, 3, tzinfo=UTC), "AAPL", 50, 55, 45, 51, 2000),
+            Bar(datetime(2026, 1, 4, tzinfo=UTC), "AAPL", 100, 101, 99, 103, 1200),
         ]
         clean, report = clean_bars(bars)
-        self.assertEqual(len(clean), 2)
+        self.assertEqual(len(clean), 3)
         self.assertEqual(report.duplicate_rows, 1)
         self.assertEqual(report.rejected_rows, 1)
+        self.assertEqual(report.repaired_rows, 1)
+        self.assertEqual(clean[-1].high, 103)
         adjusted = adjust_for_splits(clean, [CorporateAction("AAPL", datetime(2026, 1, 3, tzinfo=UTC), 2.0)])
         self.assertEqual(adjusted[0].close, 51)
         self.assertEqual(adjusted[0].volume, 2000)
         dividends = dividend_events([CorporateAction("AAPL", datetime(2026, 1, 4, tzinfo=UTC), cash_dividend=0.25)])
         self.assertEqual(dividends[0].cash_dividend, 0.25)
+
+    def test_yahoo_daily_source_skips_current_partial_bar_by_default(self):
+        now = datetime(2026, 6, 16, 2, 30, tzinfo=UTC)
+        self.assertTrue(
+            _should_skip_partial_daily_bar(
+                datetime(2026, 6, 16, tzinfo=UTC),
+                "1d",
+                include_partial_daily=False,
+                end=None,
+                now=now,
+            )
+        )
+        self.assertFalse(
+            _should_skip_partial_daily_bar(
+                datetime(2026, 6, 15, tzinfo=UTC),
+                "1d",
+                include_partial_daily=False,
+                end=None,
+                now=now,
+            )
+        )
+        self.assertFalse(
+            _should_skip_partial_daily_bar(
+                datetime(2026, 6, 16, tzinfo=UTC),
+                "1d",
+                include_partial_daily=True,
+                end=None,
+                now=now,
+            )
+        )
+        self.assertFalse(
+            _should_skip_partial_daily_bar(
+                datetime(2026, 6, 16, tzinfo=UTC),
+                "1d",
+                include_partial_daily=False,
+                end="2026-06-17",
+                now=now,
+            )
+        )
 
     def test_factor_strategy_and_research_helpers_run(self):
         bars = SyntheticDataSource(rows=260).fetch(["AAPL", "MSFT", "NVDA", "SPY"])

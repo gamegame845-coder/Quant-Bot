@@ -40,12 +40,14 @@ class RobustnessTests(unittest.TestCase):
         diagnostics = required[0]["validationDiagnostics"]
         self.assertIn("holdout", diagnostics)
         self.assertIn("walkForward", diagnostics)
+        self.assertIn("stress", diagnostics)
         self.assertIn("benchmarkExcessReturn", diagnostics["holdout"])
         self.assertIn("exposure", diagnostics["holdout"])
         self.assertIn("benchmarkProfile", diagnostics["holdout"])
         self.assertIn("topContributors", diagnostics["holdout"]["benchmarkProfile"])
         self.assertIn("benchmarkEdgeRate", diagnostics["walkForward"])
         self.assertIn("folds", diagnostics["walkForward"])
+        self.assertIn("totalReturn", diagnostics["stress"])
         if diagnostics["walkForward"]["folds"]:
             self.assertIn("exposure", diagnostics["walkForward"]["folds"][0])
             self.assertIn("benchmarkProfile", diagnostics["walkForward"]["folds"][0])

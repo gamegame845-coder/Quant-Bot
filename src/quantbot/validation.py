@@ -35,13 +35,18 @@ class ValidationCheck:
         }
 
 
-def build_validation_report(config: BacktestConfig, bars: list[Bar], result: BacktestResult) -> dict:
+def build_validation_report(
+    config: BacktestConfig,
+    bars: list[Bar],
+    result: BacktestResult,
+    warmup_bars: list[Bar] | None = None,
+) -> dict:
     timestamps = sorted({bar.timestamp for bar in bars})
     data_points = len(timestamps)
     drawdown_limit = max(0.01, float(config.risk.max_drawdown_pct))
     holdout = _holdout_validation(config, bars, timestamps)
     walk_forward = _walk_forward_validation(config, bars, timestamps)
-    stress = _stress_validation(config, bars, result)
+    stress = _stress_validation(config, bars, result, warmup_bars=warmup_bars or [])
     benchmark = _benchmark_validation(config, bars, result)
     regimes = _regime_returns(bars, result.equity_curve)
     monthly_returns = _monthly_returns(result.equity_curve)
@@ -459,7 +464,13 @@ def _walk_forward_validation(config: BacktestConfig, bars: list[Bar], timestamps
     }
 
 
-def _stress_validation(config: BacktestConfig, bars: list[Bar], result: BacktestResult) -> dict:
+def _stress_validation(
+    config: BacktestConfig,
+    bars: list[Bar],
+    result: BacktestResult,
+    *,
+    warmup_bars: list[Bar] | None = None,
+) -> dict:
     if not bars:
         return {"available": False, "reason": "스트레스 테스트할 가격 데이터가 없습니다."}
     stressed_config = replace(
@@ -467,7 +478,7 @@ def _stress_validation(config: BacktestConfig, bars: list[Bar], result: Backtest
         fee_bps=max(config.fee_bps * 2.0, config.fee_bps + 1.0),
         slippage_bps=max(config.slippage_bps * 2.0, config.slippage_bps + 1.0),
     )
-    stressed = _run_segment(stressed_config, bars)
+    stressed = _run_warm_segment(stressed_config, warmup_bars or [], bars)
     base_return = float(result.metrics.get("total_return", 0.0) or 0.0)
     stress_return = float(stressed.metrics.get("total_return", 0.0) or 0.0)
     return {
