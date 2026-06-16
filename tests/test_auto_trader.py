@@ -260,6 +260,43 @@ class AutoTraderTests(unittest.TestCase):
             },
         )
 
+    def test_toss_scaffold_builds_official_limit_order_payload(self):
+        broker = TossSecuritiesScaffold(risk_manager=RiskManager())
+
+        payload = broker.limit_order_payload(
+            "AAPL",
+            OrderSide.BUY,
+            quantity=2,
+            limit_price=185.756,
+            client_order_id="limit-001",
+        )
+
+        self.assertEqual(
+            payload,
+            {
+                "symbol": "AAPL",
+                "side": "BUY",
+                "orderType": "LIMIT",
+                "timeInForce": "DAY",
+                "quantity": "2",
+                "price": "185.76",
+                "clientOrderId": "limit-001",
+            },
+        )
+
+        kr_payload = broker.limit_order_payload("005930.KS", OrderSide.SELL, quantity=1, limit_price=72100)
+        self.assertEqual(kr_payload["symbol"], "005930")
+        self.assertEqual(kr_payload["price"], "72100")
+
+    def test_toss_scaffold_limit_order_is_dry_run_by_default(self):
+        broker = TossSecuritiesScaffold(risk_manager=RiskManager())
+
+        trade = broker.place_limit_order("AAPL", OrderSide.BUY, 2, 185.756)
+
+        self.assertEqual(trade.reason, "toss_limit_dry_run")
+        self.assertEqual(trade.quantity, 2.0)
+        self.assertEqual(trade.price, 185.76)
+
     def test_toss_scaffold_includes_official_account_header(self):
         broker = TossSecuritiesScaffold(
             risk_manager=RiskManager(),
@@ -282,6 +319,8 @@ class AutoTraderTests(unittest.TestCase):
             broker.market_order_payload("AAPL", OrderSide.BUY, quantity=1.5)
         with self.assertRaises(ValueError):
             broker.market_order_payload("005930.KS", OrderSide.BUY, order_amount=100)
+        with self.assertRaises(ValueError):
+            broker.limit_order_payload("005930.KS", OrderSide.BUY, quantity=1, limit_price=72100.5)
         with self.assertRaises(ValueError):
             broker.market_order_payload("BTC/USDT", OrderSide.BUY, quantity=1)
 

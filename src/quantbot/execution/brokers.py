@@ -43,6 +43,23 @@ class PaperBroker:
         self._append_trade(trade)
         return trade
 
+    def place_limit_order(
+        self,
+        symbol: str,
+        side: OrderSide,
+        quantity: float,
+        limit_price: float,
+        reason: str = "",
+    ) -> Trade:
+        if limit_price <= 0:
+            raise ValueError("limit_price must be positive")
+        previous_fill = self.fill_price
+        self.fill_price = limit_price
+        try:
+            return self.place_market_order(symbol, side, quantity, reason=reason or "paper_limit_order")
+        finally:
+            self.fill_price = previous_fill
+
     def _append_trade(self, trade: Trade) -> None:
         path = Path(self.state_path)
         if path.exists():
@@ -160,6 +177,28 @@ class TossSecuritiesScaffold:
         payload["orderAmount"] = self._positive_decimal_string(order_amount, field="order_amount")
         return payload
 
+    def limit_order_payload(
+        self,
+        symbol: str,
+        side: OrderSide,
+        *,
+        quantity: float,
+        limit_price: float,
+        client_order_id: str | None = None,
+    ) -> dict:
+        toss_symbol = self._toss_symbol(symbol)
+        payload = {
+            "symbol": toss_symbol,
+            "side": side.value.upper(),
+            "orderType": "LIMIT",
+            "timeInForce": "DAY",
+            "quantity": self._whole_share_quantity(quantity),
+            "price": self._limit_price_string(toss_symbol, limit_price),
+        }
+        if client_order_id:
+            payload["clientOrderId"] = self._client_order_id(client_order_id)
+        return payload
+
     def place_market_order(self, symbol: str, side: OrderSide, quantity: float, reason: str = "") -> Trade:
         if quantity <= 0:
             raise ValueError("quantity must be positive")
@@ -191,6 +230,40 @@ class TossSecuritiesScaffold:
             "map this method to _post_json()."
         )
 
+    def place_limit_order(
+        self,
+        symbol: str,
+        side: OrderSide,
+        quantity: float,
+        limit_price: float,
+        reason: str = "",
+    ) -> Trade:
+        payload = self.limit_order_payload(symbol, side, quantity=quantity, limit_price=limit_price)
+        if self.dry_run:
+            return Trade(
+                timestamp=datetime.now(tz=UTC),
+                symbol=symbol,
+                side=side,
+                quantity=float(payload["quantity"]),
+                price=float(payload["price"]),
+                fee=0.0,
+                slippage=0.0,
+                reason=reason or "toss_limit_dry_run",
+            )
+        if os.getenv("TRADING_LIVE_ENABLED", "false").lower() != "true":
+            raise RuntimeError("Live trading is disabled by TRADING_LIVE_ENABLED.")
+        self.risk_manager.enforce_live_permission()
+        if not self.configured():
+            raise RuntimeError(
+                "Toss Securities API is not configured. Set TOSS_SECURITIES_API_BASE_URL, "
+                "TOSS_SECURITIES_ACCESS_TOKEN, and TOSS_SECURITIES_ACCOUNT_ID after confirming "
+                "the official Toss Securities API contract."
+            )
+        raise NotImplementedError(
+            "Toss Securities protected limit execution is intentionally blocked until "
+            "order mapping is reviewed with a paper/live-safe account."
+        )
+
     def _toss_symbol(self, symbol: str) -> str:
         cleaned = symbol.strip().upper()
         if "/" in cleaned or cleaned.endswith("USDT"):
@@ -217,6 +290,18 @@ class TossSecuritiesScaffold:
 
     def _positive_decimal_string(self, value: float | None, *, field: str) -> str:
         decimal = self._positive_decimal(value, field=field)
+        return format(decimal.normalize(), "f")
+
+    def _limit_price_string(self, symbol: str, value: float) -> str:
+        decimal = self._positive_decimal(value, field="limit_price")
+        if symbol.isdigit():
+            if decimal != decimal.to_integral_value():
+                raise ValueError("Korea stock limit prices must be whole KRW values.")
+            return str(decimal.quantize(Decimal("1")))
+        if decimal >= Decimal("1"):
+            decimal = decimal.quantize(Decimal("0.01"))
+        else:
+            decimal = decimal.quantize(Decimal("0.0001"))
         return format(decimal.normalize(), "f")
 
     def _positive_decimal(self, value: float | None, *, field: str) -> Decimal:
