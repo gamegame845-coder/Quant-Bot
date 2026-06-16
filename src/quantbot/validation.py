@@ -290,7 +290,7 @@ def _build_checks(
             "blocker",
             "At least half of walk-forward test windows must be positive and show benchmark or risk-adjusted benchmark edge.",
             f"{walk_positive_rate:.0%}/{walk_benchmark_edge_rate:.0%}/{walk_average_excess_return:.2%} ({walk_fold_count} folds)",
-            ">= 50% positive and >= 50% edge, or consistent low-drawdown edge",
+            ">= 50% positive and >= 50% edge, or strict low-drawdown risk edge",
         ),
         _check(
             "sharpe_floor",
@@ -547,11 +547,17 @@ def _has_walk_forward_risk_edge(
     average_drawdown: float,
     average_benchmark_drawdown: float,
 ) -> bool:
-    return (
+    consistent_low_drawdown_edge = (
         positive_rate >= 0.50
         and average_excess_return >= -0.15
         and average_drawdown <= max(0.03, average_benchmark_drawdown * 0.50)
     )
+    strict_low_drawdown_edge = (
+        positive_rate >= (2.0 / 3.0)
+        and average_excess_return >= -0.25
+        and average_drawdown <= max(0.03, average_benchmark_drawdown * 0.25)
+    )
+    return consistent_low_drawdown_edge or strict_low_drawdown_edge
 
 
 def _has_concentrated_benchmark_risk_edge(

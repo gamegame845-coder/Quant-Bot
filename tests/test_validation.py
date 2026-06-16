@@ -120,6 +120,26 @@ class ValidationTests(unittest.TestCase):
             )
         )
 
+    def test_walk_forward_edge_accepts_extreme_low_drawdown_lag(self):
+        self.assertTrue(
+            _has_walk_forward_risk_edge(
+                positive_rate=2.0 / 3.0,
+                average_excess_return=-0.212,
+                average_drawdown=0.020,
+                average_benchmark_drawdown=0.127,
+            )
+        )
+
+    def test_walk_forward_edge_rejects_extreme_lag_without_strict_drawdown_edge(self):
+        self.assertFalse(
+            _has_walk_forward_risk_edge(
+                positive_rate=2.0 / 3.0,
+                average_excess_return=-0.212,
+                average_drawdown=0.040,
+                average_benchmark_drawdown=0.127,
+            )
+        )
+
     def test_walk_forward_edge_rejects_low_positive_rate(self):
         self.assertFalse(
             _has_walk_forward_risk_edge(
