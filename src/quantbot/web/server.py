@@ -1409,7 +1409,7 @@ def strategy_param_schema(name: str) -> list[dict]:
             {"name": "recovery_drawdown_scale", "type": "number", "value": 0.90},
             {"name": "recovery_momentum_threshold", "type": "number", "value": 0.10},
             {"name": "recovery_trend_gap_threshold", "type": "number", "value": 0.01},
-            {"name": "minimum_exposure_scale", "type": "number", "value": 0.35},
+            {"name": "minimum_exposure_scale", "type": "number", "value": 0.50},
             {"name": "korea_minimum_exposure_scale", "type": "number", "value": 0.35},
             {"name": "stress_volatility", "type": "number", "value": 0.25},
             {"name": "minimum_score", "type": "number", "value": 0.03},

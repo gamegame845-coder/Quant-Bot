@@ -243,7 +243,7 @@ class AdaptiveMomentumStrategy(Strategy):
     recovery_drawdown_scale: float = 0.90
     recovery_momentum_threshold: float = 0.10
     recovery_trend_gap_threshold: float = 0.01
-    minimum_exposure_scale: float = 0.35
+    minimum_exposure_scale: float = 0.50
     korea_minimum_exposure_scale: float = 0.35
     stress_volatility: float = 0.25
     minimum_score: float = 0.03

@@ -54,7 +54,7 @@ class WebDashboardTests(unittest.TestCase):
         self.assertEqual(adaptive_params["recovery_drawdown_scale"], 0.90)
         self.assertEqual(adaptive_params["recovery_momentum_threshold"], 0.10)
         self.assertEqual(adaptive_params["recovery_trend_gap_threshold"], 0.01)
-        self.assertEqual(adaptive_params["minimum_exposure_scale"], 0.35)
+        self.assertEqual(adaptive_params["minimum_exposure_scale"], 0.50)
         self.assertEqual(adaptive_params["korea_minimum_exposure_scale"], 0.35)
         self.assertEqual(adaptive_params["korea_unanchored_gross_scale"], 0.75)
         self.assertEqual(adaptive_params["korea_breadth_allocation_power"], 2.50)
