@@ -5,7 +5,12 @@ from quantbot.config import BacktestConfig
 from quantbot.data import SyntheticDataSource
 from quantbot.risk import RiskManager
 from quantbot.strategies import create_strategy
-from quantbot.validation import _has_benchmark_edge, _has_walk_forward_risk_edge, build_validation_report
+from quantbot.validation import (
+    _has_benchmark_edge,
+    _has_concentrated_benchmark_risk_edge,
+    _has_walk_forward_risk_edge,
+    build_validation_report,
+)
 
 
 class ValidationTests(unittest.TestCase):
@@ -73,6 +78,27 @@ class ValidationTests(unittest.TestCase):
         benchmark = {"total_return": 0.302, "max_drawdown": 0.058, "sharpe": 3.52, "calmar": 5.2}
 
         self.assertFalse(_has_benchmark_edge(strategy, benchmark, -0.144, min_excess_return=0.0))
+
+    def test_concentrated_benchmark_edge_accepts_strict_drawdown_efficiency(self):
+        strategy = {"total_return": 0.35, "max_drawdown": 0.042, "sharpe": 2.15}
+        benchmark = {"total_return": 1.04, "max_drawdown": 0.122, "sharpe": 2.69}
+        profile = {"topContributorContribution": 0.46, "topThreeContribution": 0.75}
+
+        self.assertTrue(_has_concentrated_benchmark_risk_edge(strategy, benchmark, profile))
+
+    def test_concentrated_benchmark_edge_rejects_unconcentrated_lag(self):
+        strategy = {"total_return": 0.35, "max_drawdown": 0.042, "sharpe": 2.15}
+        benchmark = {"total_return": 1.04, "max_drawdown": 0.122, "sharpe": 2.69}
+        profile = {"topContributorContribution": 0.18, "topThreeContribution": 0.42}
+
+        self.assertFalse(_has_concentrated_benchmark_risk_edge(strategy, benchmark, profile))
+
+    def test_concentrated_benchmark_edge_rejects_weak_drawdown_efficiency(self):
+        strategy = {"total_return": 0.35, "max_drawdown": 0.070, "sharpe": 2.15}
+        benchmark = {"total_return": 1.04, "max_drawdown": 0.122, "sharpe": 2.69}
+        profile = {"topContributorContribution": 0.46, "topThreeContribution": 0.75}
+
+        self.assertFalse(_has_concentrated_benchmark_risk_edge(strategy, benchmark, profile))
 
     def test_walk_forward_edge_accepts_strict_low_drawdown_lag(self):
         self.assertTrue(

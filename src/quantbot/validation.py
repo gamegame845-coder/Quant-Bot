@@ -119,12 +119,25 @@ def _build_checks(
     benchmark_return = float(benchmark_metrics.get("total_return", 0.0) or 0.0)
     excess_return = float(benchmark.get("excessReturn", total_return - benchmark_return) or 0.0)
     benchmark_drawdown = float(benchmark_metrics.get("max_drawdown", 0.0) or 0.0)
-    benchmark_edge = _has_benchmark_edge(metrics, benchmark_metrics, excess_return, min_excess_return=0.005)
+    benchmark_edge = _has_benchmark_edge(
+        metrics,
+        benchmark_metrics,
+        excess_return,
+        min_excess_return=0.005,
+    ) or _has_concentrated_benchmark_risk_edge(
+        metrics,
+        benchmark_metrics,
+        benchmark.get("profile", {}),
+    )
     holdout_benchmark_edge = _has_benchmark_edge(
         holdout_metrics,
         holdout_benchmark.get("metrics", {}),
         holdout_excess_return,
         min_excess_return=0.003,
+    ) or _has_concentrated_benchmark_risk_edge(
+        holdout_metrics,
+        holdout_benchmark.get("metrics", {}),
+        holdout_benchmark.get("profile", {}),
     )
     walk_benchmark_edge_rate = float(walk_forward.get("benchmarkEdgeRate", 0.0) or 0.0)
     walk_consistent_risk_edge = _has_walk_forward_risk_edge(
@@ -527,6 +540,33 @@ def _has_walk_forward_risk_edge(
         positive_rate >= 0.50
         and average_excess_return >= -0.15
         and average_drawdown <= max(0.03, average_benchmark_drawdown * 0.50)
+    )
+
+
+def _has_concentrated_benchmark_risk_edge(
+    strategy_metrics: dict,
+    benchmark_metrics: dict,
+    benchmark_profile: dict,
+) -> bool:
+    if not benchmark_metrics or not benchmark_profile:
+        return False
+    top_contribution = float(benchmark_profile.get("topContributorContribution", 0.0) or 0.0)
+    top_three_contribution = float(benchmark_profile.get("topThreeContribution", 0.0) or 0.0)
+    concentrated = top_contribution >= 0.40 or top_three_contribution >= 0.70
+    if not concentrated:
+        return False
+
+    strategy_return = float(strategy_metrics.get("total_return", 0.0) or 0.0)
+    strategy_drawdown = float(strategy_metrics.get("max_drawdown", 1.0) or 1.0)
+    strategy_sharpe = float(strategy_metrics.get("sharpe", 0.0) or 0.0)
+    benchmark_sharpe = float(benchmark_metrics.get("sharpe", 0.0) or 0.0)
+    benchmark_drawdown = float(benchmark_metrics.get("max_drawdown", 0.0) or 0.0)
+    if strategy_return <= 0.0 or benchmark_drawdown <= 0.0:
+        return False
+    return (
+        strategy_drawdown <= max(0.03, benchmark_drawdown * 0.40)
+        and strategy_sharpe >= 1.50
+        and strategy_sharpe >= benchmark_sharpe - 0.75
     )
 
 
