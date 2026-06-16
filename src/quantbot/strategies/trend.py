@@ -245,6 +245,7 @@ class AdaptiveMomentumStrategy(Strategy):
     recovery_trend_gap_threshold: float = 0.01
     minimum_exposure_scale: float = 0.50
     korea_minimum_exposure_scale: float = 0.35
+    defensive_gross_scale: float = 0.66
     stress_volatility: float = 0.25
     minimum_score: float = 0.03
     unanchored_gross_scale: float = 0.90
@@ -381,6 +382,8 @@ class AdaptiveMomentumStrategy(Strategy):
             )
         if unanchored:
             base_gross *= self.korea_unanchored_gross_scale if self._is_korea_universe(active) else self.unanchored_gross_scale
+        if self._is_defensive_universe(active):
+            base_gross *= max(0.0, min(1.0, self.defensive_gross_scale))
         gross_weight = base_gross * exposure_scale
         if unanchored:
             participation_floor_weight = min(
@@ -666,11 +669,18 @@ class AdaptiveMomentumStrategy(Strategy):
         threshold = max(0.0, min(1.0, self.negative_vote_scale_fraction))
         if negative_votes / observed >= threshold:
             scale *= 0.75
-        floor = self.korea_minimum_exposure_scale if self._is_korea_universe(active) else self.minimum_exposure_scale
+        if self._is_korea_universe(active):
+            floor = self.korea_minimum_exposure_scale
+        else:
+            floor = self.minimum_exposure_scale
         return max(max(0.0, min(1.0, floor)), min(1.0, scale))
 
     def _is_korea_universe(self, active: list[str]) -> bool:
         return bool(active) and all(symbol.endswith((".KS", ".KQ")) for symbol in active)
+
+    def _is_defensive_universe(self, active: list[str]) -> bool:
+        defensive = {"SPY", "QQQ", "VTI", "SCHD", "TLT", "GLD", "IEF", "SHY"}
+        return len(active) >= 3 and all(symbol in defensive for symbol in active)
 
 
 def _annualized_sharpe(values: list[float]) -> float:

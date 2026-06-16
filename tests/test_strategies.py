@@ -254,6 +254,42 @@ class StrategyTests(unittest.TestCase):
         self.assertLessEqual(capped_targets.get("GLD", 0.0), 0.100001)
         self.assertGreaterEqual(sum(capped_targets.values()), sum(baseline_targets.values()) - 0.05)
 
+    def test_adaptive_momentum_scales_defensive_universe_gross_exposure(self):
+        symbols = ["SPY", "QQQ", "SCHD", "TLT", "GLD"]
+        history = _trend_history(symbols, rows=280)
+        context = StrategyContext(
+            timestamp=max(values[-1].timestamp for values in history.values()),
+            step=280,
+            history=history,
+            positions={symbol: Position(symbol) for symbol in history},
+            cash=1_000,
+            equity=1_000,
+        )
+        unscaled = create_strategy("adaptive_momentum", rebalance_every=1, defensive_gross_scale=1.0)
+        scaled = create_strategy("adaptive_momentum", rebalance_every=1, defensive_gross_scale=0.60)
+
+        unscaled_gross = sum(unscaled.generate_targets(context).values())
+        scaled_gross = sum(scaled.generate_targets(context).values())
+
+        self.assertGreater(unscaled_gross, scaled_gross)
+        self.assertLessEqual(scaled_gross, unscaled_gross * 0.65)
+
+    def test_adaptive_momentum_defensive_gross_scale_does_not_reduce_growth_universe(self):
+        symbols = ["SPY", "QQQ", "XLK", "AAPL", "MSFT"]
+        history = _trend_history(symbols, rows=280)
+        context = StrategyContext(
+            timestamp=max(values[-1].timestamp for values in history.values()),
+            step=280,
+            history=history,
+            positions={symbol: Position(symbol) for symbol in history},
+            cash=1_000,
+            equity=1_000,
+        )
+        baseline = create_strategy("adaptive_momentum", rebalance_every=1, defensive_gross_scale=1.0)
+        constrained = create_strategy("adaptive_momentum", rebalance_every=1, defensive_gross_scale=0.30)
+
+        self.assertEqual(baseline.generate_targets(context), constrained.generate_targets(context))
+
     def test_adaptive_momentum_can_relax_drawdown_scale_during_confirmed_recovery(self):
         symbols = ["SPY", "QQQ", "XLK"]
         history = _recovery_history(symbols, rebound=0.006)
