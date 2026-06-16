@@ -267,7 +267,7 @@ class AdaptiveMomentumStrategy(Strategy):
     range_position_weight: float = 0.00
     risk_on_vote_fraction: float = 0.60
     negative_vote_scale_fraction: float = 0.50
-    risk_on_defensive_max_weight: float = 0.12
+    risk_on_defensive_max_weight: float = 0.15
     long_momentum_weight: float = 0.58
     short_momentum_weight: float = 0.28
     trend_gap_weight: float = 0.30

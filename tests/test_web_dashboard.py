@@ -47,7 +47,7 @@ class WebDashboardTests(unittest.TestCase):
         self.assertEqual(adaptive_params["participation_floor_weight"], 0.75)
         self.assertEqual(adaptive_params["unanchored_participation_floor_weight"], 0.55)
         self.assertEqual(adaptive_params["anchored_risk_on_participation_floor_weight"], 0.85)
-        self.assertEqual(adaptive_params["risk_on_defensive_max_weight"], 0.12)
+        self.assertEqual(adaptive_params["risk_on_defensive_max_weight"], 0.15)
         self.assertEqual(adaptive_params["recovery_drawdown_scale"], 0.90)
         self.assertEqual(adaptive_params["recovery_momentum_threshold"], 0.10)
         self.assertEqual(adaptive_params["recovery_trend_gap_threshold"], 0.01)
