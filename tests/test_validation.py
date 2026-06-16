@@ -94,6 +94,16 @@ class ValidationTests(unittest.TestCase):
             )
         )
 
+    def test_walk_forward_edge_rejects_low_positive_rate(self):
+        self.assertFalse(
+            _has_walk_forward_risk_edge(
+                positive_rate=0.49,
+                average_excess_return=-0.03,
+                average_drawdown=0.03,
+                average_benchmark_drawdown=0.13,
+            )
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

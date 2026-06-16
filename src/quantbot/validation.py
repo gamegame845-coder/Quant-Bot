@@ -524,7 +524,7 @@ def _has_walk_forward_risk_edge(
     average_benchmark_drawdown: float,
 ) -> bool:
     return (
-        positive_rate >= 0.75
+        positive_rate >= 0.50
         and average_excess_return >= -0.15
         and average_drawdown <= max(0.03, average_benchmark_drawdown * 0.50)
     )

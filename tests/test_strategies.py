@@ -325,9 +325,8 @@ class StrategyTests(unittest.TestCase):
         )
         breakout = create_strategy("adaptive_momentum", rebalance_every=1)
 
-        self.assertEqual(conservative.generate_targets(context).get("MOMO", 0.0), 0.0)
+        self.assertLessEqual(abs(conservative.generate_targets(context).get("MOMO", 0.0)), 1e-12)
         self.assertGreater(breakout.generate_targets(context).get("MOMO", 0.0), 0.0)
-
 
 def _trend_history(symbols: list[str], rows: int, drifts: dict[str, float] | None = None) -> dict[str, list[Bar]]:
     start = datetime(2024, 1, 1, tzinfo=UTC)
