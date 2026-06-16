@@ -47,7 +47,7 @@ class WebDashboardTests(unittest.TestCase):
         adaptive = next(item for item in payload["strategies"] if item["name"] == "adaptive_momentum")
         adaptive_params = {item["name"]: item["value"] for item in adaptive["params"]}
         self.assertEqual(adaptive_params["participation_floor_weight"], 0.75)
-        self.assertEqual(adaptive_params["unanchored_participation_floor_weight"], 0.55)
+        self.assertEqual(adaptive_params["unanchored_participation_floor_weight"], 0.70)
         self.assertEqual(adaptive_params["anchored_risk_on_participation_floor_weight"], 0.85)
         self.assertEqual(adaptive_params["risk_off_weight"], 0.75)
         self.assertEqual(adaptive_params["risk_on_defensive_max_weight"], 0.15)
@@ -56,6 +56,7 @@ class WebDashboardTests(unittest.TestCase):
         self.assertEqual(adaptive_params["recovery_trend_gap_threshold"], 0.01)
         self.assertEqual(adaptive_params["minimum_exposure_scale"], 0.50)
         self.assertEqual(adaptive_params["korea_minimum_exposure_scale"], 0.35)
+        self.assertEqual(adaptive_params["unanchored_gross_scale"], 0.90)
         self.assertEqual(adaptive_params["korea_unanchored_gross_scale"], 0.75)
         self.assertEqual(adaptive_params["korea_breadth_allocation_power"], 2.50)
         self.assertEqual(adaptive_params["breakout_entry_drawdown"], 0.30)

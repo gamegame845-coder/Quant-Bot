@@ -233,7 +233,7 @@ class AdaptiveMomentumStrategy(Strategy):
     breadth_core_weight: float = 0.30
     satellite_core_weight: float = 0.00
     participation_floor_weight: float = 0.75
-    unanchored_participation_floor_weight: float = 0.55
+    unanchored_participation_floor_weight: float = 0.70
     anchored_risk_on_gross_weight: float = 0.86
     anchored_risk_on_participation_floor_weight: float = 0.85
     risk_off_weight: float = 0.75
@@ -247,7 +247,7 @@ class AdaptiveMomentumStrategy(Strategy):
     korea_minimum_exposure_scale: float = 0.35
     stress_volatility: float = 0.25
     minimum_score: float = 0.03
-    unanchored_gross_scale: float = 0.60
+    unanchored_gross_scale: float = 0.90
     korea_unanchored_gross_scale: float = 0.75
     korea_breadth_allocation_power: float = 2.50
     unanchored_minimum_score: float = 0.08
