@@ -18,6 +18,8 @@ class RiskConfig:
     allow_short: bool = False
     live_trading_enabled: bool = False
     high_volatility_scale: float = 0.5
+    drawdown_throttle_start_pct: float = 0.06
+    drawdown_throttle_floor: float = 0.45
 
     @classmethod
     def student_default(cls) -> "RiskConfig":
@@ -38,6 +40,27 @@ class RiskConfig:
             allow_short=False,
             live_trading_enabled=False,
             high_volatility_scale=0.5,
+            drawdown_throttle_start_pct=0.06,
+            drawdown_throttle_floor=0.45,
+        )
+
+    @classmethod
+    def optimized_auto_default(cls) -> "RiskConfig":
+        """Risk profile selected for automated stock trading after no-money replay optimization."""
+
+        return cls(
+            max_position_weight=0.25,
+            max_gross_exposure=0.85,
+            min_cash_weight=0.15,
+            max_daily_loss_pct=0.02,
+            max_drawdown_pct=0.10,
+            stop_loss_pct=0.05,
+            take_profit_pct=0.30,
+            allow_short=False,
+            live_trading_enabled=False,
+            high_volatility_scale=0.5,
+            drawdown_throttle_start_pct=0.06,
+            drawdown_throttle_floor=0.45,
         )
 
 
@@ -91,10 +114,11 @@ class RiskManager:
         all_symbols = set(positions) | set(targets)
         if self.state.kill_switch_active:
             return {symbol: 0.0 for symbol in all_symbols}
+        drawdown_scale = self.drawdown_exposure_scale(snapshot.equity)
 
         filtered = {}
         for symbol, raw_weight in targets.items():
-            weight = raw_weight
+            weight = raw_weight * drawdown_scale
             if not self.config.allow_short:
                 weight = max(0.0, weight)
             weight = max(-self.config.max_position_weight, min(self.config.max_position_weight, weight))
@@ -112,6 +136,18 @@ class RiskManager:
             filtered = {symbol: weight * scale for symbol, weight in filtered.items()}
 
         return filtered
+
+    def drawdown_exposure_scale(self, equity: float) -> float:
+        if equity <= 0 or self.state.high_watermark <= 0:
+            return 1.0
+        drawdown = 1.0 - equity / self.state.high_watermark
+        start = max(0.0, min(self.config.drawdown_throttle_start_pct, self.config.max_drawdown_pct))
+        stop = max(start + 1e-9, self.config.max_drawdown_pct)
+        if drawdown <= start:
+            return 1.0
+        progress = min(1.0, (drawdown - start) / (stop - start))
+        floor = max(0.0, min(1.0, self.config.drawdown_throttle_floor))
+        return max(floor, 1.0 - progress * (1.0 - floor))
 
     def enforce_live_permission(self) -> None:
         if not self.config.live_trading_enabled:

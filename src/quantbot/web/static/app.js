@@ -315,7 +315,7 @@ function planToAutoPayload(plan) {
     symbols,
     initialCapital: plan.initialCapital,
     rows: plan.rows,
-    topK: clamp(Number(elements.autoTopK?.value || plan.topK || 3), 1, Math.max(1, symbols.length)),
+    topK: clamp(Number(elements.autoTopK?.value || plan.topK || 4), 1, Math.max(1, symbols.length)),
     intervalSeconds: plan.intervalSeconds,
     feeBps: plan.feeBps,
     slippageBps: plan.slippageBps,
@@ -334,7 +334,7 @@ function applyPlan(plan) {
   $("#rowsInput").value = plan.rows ?? 360;
   $("#feeInput").value = plan.feeBps ?? 8;
   $("#slippageInput").value = plan.slippageBps ?? 4;
-  if (elements.autoTopK) elements.autoTopK.value = plan.topK ?? 3;
+  if (elements.autoTopK) elements.autoTopK.value = plan.topK ?? 4;
   if (elements.autoInterval) elements.autoInterval.value = plan.intervalSeconds ?? 5;
   for (const [key, selector] of Object.entries(riskMap)) {
     if (plan.risk?.[key] !== undefined) $(selector).value = plan.risk[key];
@@ -806,7 +806,7 @@ function buildAutoPayload() {
   const payload = buildPayload();
   const symbols = effectiveTradingSymbols(payload.symbols);
   payload.symbols = symbols;
-  payload.topK = clamp(Number(elements.autoTopK.value || 3), 1, Math.max(1, symbols.length));
+  payload.topK = clamp(Number(elements.autoTopK.value || 4), 1, Math.max(1, symbols.length));
   payload.intervalSeconds = Number(elements.autoInterval.value || 5);
   payload.useNews = payload.source !== "synthetic" && payload.source !== "csv";
   return payload;

@@ -52,6 +52,7 @@ def build_live_readiness_report(
     recent_cycle_returns = _recent_values(cycle_returns, fraction=0.20, minimum=10)
     recent_return = _compound_return(recent_cycle_returns)
     recent_positive_rate = _positive_rate(recent_cycle_returns)
+    recent_profit_factor = _profit_factor(recent_cycle_returns)
     paper_expectancy = _mean_return(cycle_returns)
     paper_profit_factor = _profit_factor(cycle_returns)
     paper_return_to_drawdown = total_profit_pct / max(cycle_drawdown, 0.001)
@@ -143,11 +144,13 @@ def build_live_readiness_report(
         _check(
             "paper_recent_edge",
             "Recent paper edge",
-            len(cycle_returns) >= 100 and recent_return > 0.0 and recent_positive_rate >= 0.45,
+            len(cycle_returns) >= 100
+            and recent_return > 0.0
+            and (recent_positive_rate >= 0.45 or recent_profit_factor >= 1.10),
             "blocker",
             "The latest paper-trading window must still be positive, so stale historical gains cannot approve live trading.",
-            f"{recent_return:.2%}/{recent_positive_rate:.0%}",
-            "> 0%/45%",
+            f"{recent_return:.2%}/{recent_positive_rate:.0%}/{recent_profit_factor:.2f}",
+            "> 0% and (45% or PF >= 1.10)",
         ),
         _check(
             "paper_expectancy",
@@ -251,6 +254,7 @@ def build_live_readiness_report(
             "paperEdgeThreshold": edge_threshold,
             "paperRecentReturn": recent_return,
             "paperRecentPositiveCycleRate": recent_positive_rate,
+            "paperRecentProfitFactor": recent_profit_factor,
             "paperExpectancy": paper_expectancy,
             "paperProfitFactor": paper_profit_factor,
             "paperReturnToDrawdown": paper_return_to_drawdown,

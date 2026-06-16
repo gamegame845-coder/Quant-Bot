@@ -12,6 +12,14 @@ class RiskTests(unittest.TestCase):
         self.assertLessEqual(config.max_gross_exposure, 0.80)
         self.assertGreaterEqual(config.min_cash_weight, 0.20)
 
+    def test_optimized_auto_default_stays_inside_readiness_limits(self):
+        config = RiskConfig.optimized_auto_default()
+        self.assertFalse(config.allow_short)
+        self.assertLessEqual(config.max_position_weight, 0.25)
+        self.assertLessEqual(config.max_gross_exposure, 0.85)
+        self.assertGreaterEqual(config.min_cash_weight, 0.10)
+        self.assertLessEqual(config.max_drawdown_pct, 0.10)
+
     def test_position_and_gross_limits(self):
         manager = RiskManager(RiskConfig.student_default())
         snapshot = PortfolioSnapshot(
@@ -75,6 +83,29 @@ class RiskTests(unittest.TestCase):
         targets = manager.filter_targets({"SPY": 0.25}, {}, next_day)
         self.assertFalse(manager.state.kill_switch_active)
         self.assertGreater(targets["SPY"], 0.0)
+
+    def test_drawdown_throttle_reduces_exposure_before_kill_switch(self):
+        config = RiskConfig.student_default()
+        manager = RiskManager(config)
+        first = PortfolioSnapshot(
+            timestamp=datetime(2024, 1, 1, tzinfo=UTC),
+            cash=1_000,
+            equity=1_000,
+            gross_exposure=0,
+            net_exposure=0,
+        )
+        drawdown = PortfolioSnapshot(
+            timestamp=datetime(2024, 1, 2, tzinfo=UTC),
+            cash=930,
+            equity=930,
+            gross_exposure=0,
+            net_exposure=0,
+        )
+        manager.update_equity(first)
+        targets = manager.filter_targets({"SPY": 0.25, "QQQ": 0.25}, {}, drawdown)
+        self.assertFalse(manager.state.kill_switch_active)
+        self.assertLess(targets["SPY"], 0.25)
+        self.assertGreaterEqual(manager.drawdown_exposure_scale(drawdown.equity), config.drawdown_throttle_floor)
 
 
 if __name__ == "__main__":

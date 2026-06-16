@@ -196,6 +196,19 @@ class AutoTraderTests(unittest.TestCase):
         self.assertEqual(trader._trade_reason(OrderSide.SELL, held, 2, 0.0, 90), "stop_loss_exit")
         state_path.unlink(missing_ok=True)
 
+    def test_protective_exit_zeroes_stop_loss_target(self):
+        state_path = Path("reports/test_protective_exit_state.json")
+        state_path.unlink(missing_ok=True)
+        trader = PaperAutoTrader(state_path, AutoTradeConfig(source="synthetic", symbols=["SPY"], rows=120))
+        trader.positions["SPY"] = Position(symbol="SPY", quantity=1.0, avg_price=100.0)
+        trader.last_prices["SPY"] = 94.0
+        targets = {"SPY": 0.25}
+
+        trader._apply_protective_exits(targets)
+
+        self.assertEqual(targets["SPY"], 0.0)
+        state_path.unlink(missing_ok=True)
+
     def test_asset_images_prefer_real_logo_sources(self):
         self.assertIn("stock_logo/AAPL.png", asset_image_path("AAPL"))
         self.assertIn("cryptocurrency-icons", asset_image_path("BTC/USDT"))
@@ -210,6 +223,67 @@ class AutoTraderTests(unittest.TestCase):
         broker = TossSecuritiesScaffold(risk_manager=RiskManager())
         with self.assertRaises(ValueError):
             broker.place_market_order("BTC/USDT", OrderSide.BUY, 1.0)
+
+    def test_toss_scaffold_builds_official_quantity_order_payload(self):
+        broker = TossSecuritiesScaffold(risk_manager=RiskManager())
+
+        payload = broker.market_order_payload(
+            "005930.KS",
+            OrderSide.BUY,
+            quantity=3,
+            client_order_id="paper-001",
+        )
+
+        self.assertEqual(
+            payload,
+            {
+                "symbol": "005930",
+                "side": "BUY",
+                "orderType": "MARKET",
+                "clientOrderId": "paper-001",
+                "quantity": "3",
+            },
+        )
+
+    def test_toss_scaffold_builds_us_amount_order_payload(self):
+        broker = TossSecuritiesScaffold(risk_manager=RiskManager())
+
+        payload = broker.market_order_payload("AAPL", OrderSide.SELL, order_amount=100.50)
+
+        self.assertEqual(
+            payload,
+            {
+                "symbol": "AAPL",
+                "side": "SELL",
+                "orderType": "MARKET",
+                "orderAmount": "100.5",
+            },
+        )
+
+    def test_toss_scaffold_includes_official_account_header(self):
+        broker = TossSecuritiesScaffold(
+            risk_manager=RiskManager(),
+            base_url="https://openapi.tossinvest.com",
+            access_token="token",
+            account_id="account-1",
+        )
+
+        headers = broker._json_headers()
+
+        self.assertEqual(headers["Authorization"], "Bearer token")
+        self.assertEqual(headers["X-Tossinvest-Account"], "account-1")
+        self.assertEqual(headers["Content-Type"], "application/json")
+        self.assertEqual(headers["Accept"], "application/json")
+
+    def test_toss_scaffold_rejects_invalid_official_payload_shapes(self):
+        broker = TossSecuritiesScaffold(risk_manager=RiskManager())
+
+        with self.assertRaises(ValueError):
+            broker.market_order_payload("AAPL", OrderSide.BUY, quantity=1.5)
+        with self.assertRaises(ValueError):
+            broker.market_order_payload("005930.KS", OrderSide.BUY, order_amount=100)
+        with self.assertRaises(ValueError):
+            broker.market_order_payload("BTC/USDT", OrderSide.BUY, quantity=1)
 
 
 if __name__ == "__main__":

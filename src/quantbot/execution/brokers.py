@@ -6,6 +6,7 @@ import urllib.error
 import urllib.request
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Protocol
 
@@ -131,6 +132,34 @@ class TossSecuritiesScaffold:
     def configured(self) -> bool:
         return bool(self._base_url() and self._access_token() and self._account_id())
 
+    def market_order_payload(
+        self,
+        symbol: str,
+        side: OrderSide,
+        *,
+        quantity: float | None = None,
+        order_amount: float | None = None,
+        client_order_id: str | None = None,
+    ) -> dict:
+        toss_symbol = self._toss_symbol(symbol)
+        if (quantity is None) == (order_amount is None):
+            raise ValueError("Exactly one of quantity or order_amount is required.")
+
+        payload = {
+            "symbol": toss_symbol,
+            "side": side.value.upper(),
+            "orderType": "MARKET",
+        }
+        if client_order_id:
+            payload["clientOrderId"] = self._client_order_id(client_order_id)
+        if quantity is not None:
+            payload["quantity"] = self._whole_share_quantity(quantity)
+            return payload
+        if toss_symbol.isdigit():
+            raise ValueError("Toss amount-based market orders are available for US symbols only.")
+        payload["orderAmount"] = self._positive_decimal_string(order_amount, field="order_amount")
+        return payload
+
     def place_market_order(self, symbol: str, side: OrderSide, quantity: float, reason: str = "") -> Trade:
         if quantity <= 0:
             raise ValueError("quantity must be positive")
@@ -162,17 +191,52 @@ class TossSecuritiesScaffold:
             "map this method to _post_json()."
         )
 
+    def _toss_symbol(self, symbol: str) -> str:
+        cleaned = symbol.strip().upper()
+        if "/" in cleaned or cleaned.endswith("USDT"):
+            raise ValueError("Toss Securities mode supports US/Korea stocks and ETFs only, not crypto spot pairs.")
+        if cleaned.endswith((".KS", ".KQ")):
+            cleaned = cleaned.rsplit(".", 1)[0]
+        allowed = set("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-")
+        if not cleaned or any(char not in allowed for char in cleaned):
+            raise ValueError(f"Invalid Toss Securities symbol: {symbol}")
+        return cleaned
+
+    def _client_order_id(self, value: str) -> str:
+        cleaned = value.strip()
+        allowed = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_")
+        if not cleaned or len(cleaned) > 36 or any(char not in allowed for char in cleaned):
+            raise ValueError("client_order_id must be 1-36 chars and contain only letters, digits, '-' or '_'.")
+        return cleaned
+
+    def _whole_share_quantity(self, value: float) -> str:
+        decimal = self._positive_decimal(value, field="quantity")
+        if decimal != decimal.to_integral_value():
+            raise ValueError("Toss quantity-based orders require whole-share quantity.")
+        return str(decimal.quantize(Decimal("1")))
+
+    def _positive_decimal_string(self, value: float | None, *, field: str) -> str:
+        decimal = self._positive_decimal(value, field=field)
+        return format(decimal.normalize(), "f")
+
+    def _positive_decimal(self, value: float | None, *, field: str) -> Decimal:
+        if value is None:
+            raise ValueError(f"{field} is required.")
+        try:
+            decimal = Decimal(str(value))
+        except (InvalidOperation, ValueError) as exc:
+            raise ValueError(f"{field} must be numeric.") from exc
+        if decimal <= 0:
+            raise ValueError(f"{field} must be positive.")
+        return decimal
+
     def _post_json(self, path: str, payload: dict) -> dict:
         url = f"{self._base_url().rstrip('/')}/{path.lstrip('/')}"
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         request = urllib.request.Request(
             url,
             data=body,
-            headers={
-                "Authorization": f"Bearer {self._access_token()}",
-                "Content-Type": "application/json",
-                "Accept": "application/json",
-            },
+            headers=self._json_headers(),
             method="POST",
         )
         try:
@@ -181,6 +245,14 @@ class TossSecuritiesScaffold:
         except urllib.error.URLError as exc:
             raise RuntimeError(f"Toss Securities API request failed: {exc}") from exc
         return json.loads(raw) if raw else {}
+
+    def _json_headers(self) -> dict:
+        return {
+            "Authorization": f"Bearer {self._access_token()}",
+            "X-Tossinvest-Account": self._account_id(),
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        }
 
     def _base_url(self) -> str:
         return self.base_url or os.getenv("TOSS_SECURITIES_API_BASE_URL", "")

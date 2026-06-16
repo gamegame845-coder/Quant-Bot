@@ -23,6 +23,7 @@ from quantbot.data import (
     YahooFinanceSource,
     clean_bars,
 )
+from quantbot.env import load_environment
 from quantbot.execution import PaperBroker, TradingRunner
 from quantbot.goals import build_goal_plan
 from quantbot.monitoring import build_health_report, serialize_health
@@ -48,6 +49,7 @@ def main() -> None:
 
 def run_server(host: str = "127.0.0.1", port: int = 8765, project_root: Path | None = None) -> None:
     root = (project_root or Path.cwd()).resolve()
+    load_environment(root)
     handler = create_handler(root)
     server = ThreadingHTTPServer((host, port), handler)
     print(f"Quantbot dashboard running at http://{host}:{port}")
@@ -841,8 +843,10 @@ def list_reports(project_root: Path) -> list[dict]:
         if path.name.endswith(".validation.json") or path.name.endswith(".robustness.json"):
             continue
         try:
-            payload = json.loads(path.read_text(encoding="utf-8"))
+            payload = json.loads(path.read_text(encoding="utf-8-sig"))
         except json.JSONDecodeError:
+            continue
+        if not isinstance(payload, dict):
             continue
         if payload.get("kind") == "auto_readiness":
             summary = payload.get("summary", {})
@@ -1066,6 +1070,10 @@ def payload_to_config(payload: dict, project_root: Path) -> BacktestConfig:
         allow_short=bool(risk_payload.get("allow_short", risk_default.allow_short)),
         live_trading_enabled=False,
         high_volatility_scale=float(risk_payload.get("high_volatility_scale", risk_default.high_volatility_scale)),
+        drawdown_throttle_start_pct=float(
+            risk_payload.get("drawdown_throttle_start_pct", risk_default.drawdown_throttle_start_pct)
+        ),
+        drawdown_throttle_floor=float(risk_payload.get("drawdown_throttle_floor", risk_default.drawdown_throttle_floor)),
     )
     return BacktestConfig(
         source=str(payload.get("source", "synthetic")),

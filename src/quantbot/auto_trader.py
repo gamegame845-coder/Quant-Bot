@@ -52,13 +52,13 @@ class AutoTradeConfig:
     symbols: list[str] = field(default_factory=lambda: list(DEFAULT_STOCK_UNIVERSE))
     initial_capital: float = 1_000.0
     rows: int = 260
-    top_k: int = 3
+    top_k: int = 4
     interval_seconds: int = 5
     fee_bps: float = 10.0
     slippage_bps: float = 5.0
     csv_path: str | None = None
     use_news: bool = True
-    risk: RiskConfig = field(default_factory=RiskConfig.student_default)
+    risk: RiskConfig = field(default_factory=RiskConfig.optimized_auto_default)
 
     def __post_init__(self) -> None:
         symbols = stock_symbols(self.symbols)
@@ -70,7 +70,7 @@ class AutoTradeConfig:
     @classmethod
     def from_payload(cls, payload: dict) -> "AutoTradeConfig":
         risk_payload = payload.get("risk", {})
-        risk_default = RiskConfig.student_default()
+        risk_default = RiskConfig.optimized_auto_default()
         symbols = payload.get("symbols", DEFAULT_STOCK_UNIVERSE)
         if isinstance(symbols, str):
             symbols = [item.strip() for item in symbols.replace("\n", ",").split(",") if item.strip()]
@@ -79,7 +79,7 @@ class AutoTradeConfig:
             symbols=[str(symbol).strip() for symbol in symbols if str(symbol).strip()],
             initial_capital=float(payload.get("initialCapital", payload.get("initial_capital", 1_000.0))),
             rows=int(payload.get("rows", 260)),
-            top_k=max(1, int(payload.get("topK", payload.get("top_k", 3)))),
+            top_k=max(1, int(payload.get("topK", payload.get("top_k", 4)))),
             interval_seconds=max(2, int(payload.get("intervalSeconds", payload.get("interval_seconds", 5)))),
             fee_bps=float(payload.get("feeBps", payload.get("fee_bps", 10.0))),
             slippage_bps=float(payload.get("slippageBps", payload.get("slippage_bps", 5.0))),
@@ -96,6 +96,12 @@ class AutoTradeConfig:
                 allow_short=False,
                 live_trading_enabled=False,
                 high_volatility_scale=float(risk_payload.get("high_volatility_scale", risk_default.high_volatility_scale)),
+                drawdown_throttle_start_pct=float(
+                    risk_payload.get("drawdown_throttle_start_pct", risk_default.drawdown_throttle_start_pct)
+                ),
+                drawdown_throttle_floor=float(
+                    risk_payload.get("drawdown_throttle_floor", risk_default.drawdown_throttle_floor)
+                ),
             ),
         )
 
@@ -373,7 +379,7 @@ class PaperAutoTrader:
                 self.candidates = []
                 self._record_cycle("가격 자료를 가져오지 못했습니다. 종목과 자료 종류를 확인해주세요.", [])
                 self.cycle_count += 1
-                self.last_run_at = datetime.now(tz=UTC).isoformat()
+                self.last_run_at = self._clock_now().isoformat()
                 self._write_readiness_report()
                 self.save()
                 return self.status()
@@ -389,7 +395,7 @@ class PaperAutoTrader:
             note = f"{len(self.candidates)}개 종목 확인, {len(selected)}개 선택, {len(orders)}개 모의 주문"
             self._record_cycle(note, orders)
             self.cycle_count += 1
-            self.last_run_at = datetime.now(tz=UTC).isoformat()
+            self.last_run_at = self._clock_now().isoformat()
             self._write_readiness_report()
             self.save()
             return self.status()
@@ -558,6 +564,9 @@ class PaperAutoTrader:
     def _readiness_report_path(self) -> Path:
         return self.state_path.parent / "auto_readiness_latest.json"
 
+    def _clock_now(self) -> datetime:
+        return datetime.now(tz=UTC)
+
     def _loop(self) -> None:
         while not self.stop_event.wait(self.config.interval_seconds):
             try:
@@ -579,7 +588,7 @@ class PaperAutoTrader:
                 raise ValueError("CSV 경로가 필요합니다.")
             return CsvDataSource(self.config.csv_path).fetch(self.config.symbols)
         if self.config.source == "yahoo":
-            start = (datetime.now(tz=UTC) - timedelta(days=max(self.config.rows * 2, 365))).date().isoformat()
+            start = (self._clock_now() - timedelta(days=max(self.config.rows * 2, 365))).date().isoformat()
             return YahooFinanceSource(start=start).fetch(self.config.symbols)
         if self.config.source == "ccxt":
             return CcxtOhlcvSource(limit=self.config.rows).fetch(self.config.symbols)
@@ -608,8 +617,9 @@ class PaperAutoTrader:
             investable = min(self.config.risk.max_gross_exposure, 1.0 - self.config.risk.min_cash_weight) * self.market_regime.exposure_scale
             for item in selected:
                 raw_targets[item.symbol] = investable * edge_scores[item.symbol] / total_edge
+        self._apply_protective_exits(raw_targets)
         snapshot = PortfolioSnapshot(
-            timestamp=datetime.now(tz=UTC),
+            timestamp=self._clock_now(),
             cash=self.cash,
             equity=self._equity(self.last_prices),
             gross_exposure=0.0,
@@ -622,6 +632,22 @@ class PaperAutoTrader:
         for item in candidates:
             item.target_weight = targets.get(item.symbol, 0.0)
         return targets
+
+    def _apply_protective_exits(self, targets: dict[str, float]) -> None:
+        for symbol, position in self.positions.items():
+            if position.is_flat or position.avg_price <= 0:
+                continue
+            price = self.last_prices.get(symbol)
+            if price is None or price <= 0:
+                continue
+            if self.config.risk.stop_loss_pct > 0 and price <= position.avg_price * (1.0 - self.config.risk.stop_loss_pct):
+                targets[symbol] = 0.0
+            elif (
+                self.config.risk.take_profit_pct > 0
+                and price >= position.avg_price * (1.0 + self.config.risk.take_profit_pct)
+                and targets.get(symbol, 0.0) <= 0.0
+            ):
+                targets[symbol] = 0.0
 
     def _rebalance(self, targets: dict[str, float], prices: dict[str, float]) -> list[Trade]:
         orders = []
@@ -663,7 +689,7 @@ class PaperAutoTrader:
                     position.quantity = 0.0
                     position.avg_price = 0.0
             trade = Trade(
-                timestamp=datetime.now(tz=UTC),
+                timestamp=self._clock_now(),
                 symbol=symbol,
                 side=side,
                 quantity=quantity,
@@ -701,7 +727,7 @@ class PaperAutoTrader:
         equity = self._equity(self.last_prices)
         self.cycles.append(
             {
-                "timestamp": datetime.now(tz=UTC).isoformat(),
+                "timestamp": self._clock_now().isoformat(),
                 "note": note,
                 "orders": len(orders),
                 "equity": equity,

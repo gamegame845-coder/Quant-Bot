@@ -36,6 +36,10 @@ def load_backtest_config(path: str | Path) -> BacktestConfig:
         allow_short=bool(risk_payload.get("allow_short", risk_default.allow_short)),
         live_trading_enabled=bool(risk_payload.get("live_trading_enabled", risk_default.live_trading_enabled)),
         high_volatility_scale=float(risk_payload.get("high_volatility_scale", risk_default.high_volatility_scale)),
+        drawdown_throttle_start_pct=float(
+            risk_payload.get("drawdown_throttle_start_pct", risk_default.drawdown_throttle_start_pct)
+        ),
+        drawdown_throttle_floor=float(risk_payload.get("drawdown_throttle_floor", risk_default.drawdown_throttle_floor)),
     )
     return BacktestConfig(
         source=str(payload.get("source", "synthetic")),

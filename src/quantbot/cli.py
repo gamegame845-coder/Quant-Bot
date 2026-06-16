@@ -9,6 +9,7 @@ from pathlib import Path
 from quantbot.backtester import Backtester
 from quantbot.config import BacktestConfig, load_backtest_config
 from quantbot.data import CcxtOhlcvSource, CsvDataSource, SyntheticDataSource, YahooFinanceSource, clean_bars
+from quantbot.env import load_environment
 from quantbot.execution import PaperBroker, TradingRunner
 from quantbot.research import robustness_parameter_sweep
 from quantbot.reporting import write_result
@@ -19,6 +20,8 @@ from quantbot.validation import build_validation_report
 
 
 def main() -> None:
+    load_environment(Path.cwd())
+
     parser = argparse.ArgumentParser(prog="quantbot", description="Safety-first quant trading framework")
     subparsers = parser.add_subparsers(dest="command", required=True)
 
@@ -57,6 +60,40 @@ def main() -> None:
     paper.add_argument("path", help="TOML config path")
     paper.add_argument("--state-path", default="paper_state.json")
 
+    auto_replay = subparsers.add_parser("auto-replay", help="Replay the auto trader over historical windows without live execution")
+    auto_replay.add_argument("--source", choices=["synthetic", "csv", "yahoo"], default="yahoo")
+    auto_replay.add_argument("--symbols", nargs="+", default=["SPY", "QQQ", "GLD", "TLT", "AAPL", "MSFT", "NVDA"])
+    auto_replay.add_argument("--capital", type=float, default=1_000.0)
+    auto_replay.add_argument("--fee-bps", type=float, default=10.0)
+    auto_replay.add_argument("--slippage-bps", type=float, default=5.0)
+    auto_replay.add_argument("--rows", type=int, default=260)
+    auto_replay.add_argument("--cycles", type=int, default=120)
+    auto_replay.add_argument("--step", type=int, default=5)
+    auto_replay.add_argument("--top-k", type=int, default=4)
+    auto_replay.add_argument("--csv-path")
+    auto_replay.add_argument("--history-days", type=int)
+    auto_replay.add_argument("--disable-news", action="store_true")
+    auto_replay.add_argument("--state-path", default="reports/auto_replay_state.json")
+    auto_replay.add_argument("--out", default="reports/auto_replay_latest.json")
+
+    auto_optimize = subparsers.add_parser("auto-optimize", help="Optimize auto-trader risk profiles with no-money historical replay")
+    auto_optimize.add_argument("--source", choices=["synthetic", "csv", "yahoo"], default="yahoo")
+    auto_optimize.add_argument("--symbols", nargs="+", default=["SPY", "QQQ", "GLD", "TLT", "AAPL", "MSFT", "NVDA"])
+    auto_optimize.add_argument("--capital", type=float, default=1_000.0)
+    auto_optimize.add_argument("--fee-bps", type=float, default=10.0)
+    auto_optimize.add_argument("--slippage-bps", type=float, default=5.0)
+    auto_optimize.add_argument("--rows", type=int, default=360)
+    auto_optimize.add_argument("--cycles", type=int, default=120)
+    auto_optimize.add_argument("--step", type=int, default=5)
+    auto_optimize.add_argument("--csv-path")
+    auto_optimize.add_argument("--history-days", type=int)
+    auto_optimize.add_argument("--reports-dir", default="reports/auto_optimization")
+    auto_optimize.add_argument("--out", default="reports/auto_optimization_latest.json")
+
+    preflight_gate = subparsers.add_parser("preflight-gate", help="Evaluate no-money validation reports before any live activation")
+    preflight_gate.add_argument("--summary", default="reports/no_money_validation_summary_latest.json")
+    preflight_gate.add_argument("--out", default="reports/preflight_gate_latest.json")
+
     web = subparsers.add_parser("web", help="Run the local web dashboard")
     web.add_argument("--host", default="127.0.0.1")
     web.add_argument("--port", type=int, default=8765)
@@ -94,6 +131,12 @@ def main() -> None:
         _run_backtest(load_backtest_config(args.path), args.out)
     elif args.command == "paper-plan":
         _run_paper_plan(load_backtest_config(args.path), args.state_path)
+    elif args.command == "auto-replay":
+        _run_auto_replay(args)
+    elif args.command == "auto-optimize":
+        _run_auto_optimize(args)
+    elif args.command == "preflight-gate":
+        _run_preflight_gate(args)
     elif args.command == "web":
         from quantbot.web.server import run_server
 
@@ -221,6 +264,120 @@ def _run_paper_plan(config: BacktestConfig, state_path: str) -> None:
         trade = broker.place_market_order(symbol, side, quantity, reason=f"{strategy.name}_paper_plan")
         print(f"  {trade.side.value.upper():4} {trade.symbol:12} qty={trade.quantity:.8f} price={price:.4f}")
     print(f"Saved paper ledger: {state_path}")
+
+
+def _run_auto_replay(args) -> None:
+    from quantbot.auto_replay import replay_report_summary, run_historical_auto_replay
+    from quantbot.auto_trader import AutoTradeConfig
+
+    config = AutoTradeConfig(
+        source=args.source,
+        symbols=args.symbols,
+        initial_capital=args.capital,
+        rows=args.rows,
+        top_k=args.top_k,
+        fee_bps=args.fee_bps,
+        slippage_bps=args.slippage_bps,
+        use_news=not args.disable_news,
+    )
+    bars = _fetch_auto_replay_bars(config, args)
+    bars, quality = clean_bars(bars)
+    report = run_historical_auto_replay(
+        config=config,
+        bars=bars,
+        state_path=args.state_path,
+        report_path=args.out,
+        step=args.step,
+        max_cycles=args.cycles,
+        data_quality=_data_quality_payload(quality),
+    )
+    summary = replay_report_summary(report)
+    readiness = summary["readinessSummary"]
+    print(f"Auto replay cycles: {summary['executedCycles']}")
+    print(f"Ready for live: {summary['readyForLive']} / score: {summary['readinessScore']}")
+    print(
+        "Paper result: "
+        f"return={float(readiness.get('paperProfitPct', 0.0) or 0.0):.2%} "
+        f"drawdown={float(readiness.get('paperMaxDrawdown', 0.0) or 0.0):.2%} "
+        f"expectancy={float(readiness.get('paperExpectancy', 0.0) or 0.0):.4%} "
+        f"profitFactor={float(readiness.get('paperProfitFactor', 0.0) or 0.0):.2f}"
+    )
+    if summary["blockers"]:
+        print(f"Blockers: {', '.join(summary['blockers'])}")
+    _print_data_quality(quality)
+    print(f"Saved replay report: {args.out}")
+
+
+def _fetch_auto_replay_bars(config, args):
+    if config.source == "synthetic":
+        rows = max(config.rows + args.cycles * args.step + 5, config.rows)
+        return SyntheticDataSource(rows=rows).fetch(config.symbols)
+    if config.source == "csv":
+        if not args.csv_path:
+            raise ValueError("csv source needs csv_path")
+        return CsvDataSource(args.csv_path).fetch(config.symbols)
+    if config.source == "yahoo":
+        history_days = args.history_days or max(730, int((config.rows + args.cycles * args.step) * 2.2))
+        today = datetime.now(tz=UTC).date().isoformat()
+        start = (datetime.now(tz=UTC) - timedelta(days=history_days)).date().isoformat()
+        return YahooFinanceSource(start=start, end=today).fetch(config.symbols)
+    raise ValueError(f"Unknown replay source: {config.source}")
+
+
+def _run_preflight_gate(args) -> None:
+    from quantbot.preflight import write_preflight_gate
+
+    report = write_preflight_gate(args.summary, args.out)
+    print(f"Paper/shadow ready: {report['paperShadowReady']}")
+    print(f"Live trading ready: {report['liveTradingReady']}")
+    print(f"Profit guaranteed: {report['profitGuaranteed']}")
+    if report["blockers"]:
+        print(f"Blockers: {', '.join(report['blockers'])}")
+    if report["activationBlockers"]:
+        print(f"Activation blockers: {', '.join(report['activationBlockers'])}")
+    print(report["verdict"])
+    print(f"Saved preflight gate: {args.out}")
+
+
+def _run_auto_optimize(args) -> None:
+    from quantbot.auto_optimizer import optimize_auto_replay_profiles
+    from quantbot.auto_trader import AutoTradeConfig
+
+    config = AutoTradeConfig(
+        source=args.source,
+        symbols=args.symbols,
+        initial_capital=args.capital,
+        rows=args.rows,
+        top_k=4,
+        fee_bps=args.fee_bps,
+        slippage_bps=args.slippage_bps,
+        use_news=True,
+    )
+    bars = _fetch_auto_replay_bars(config, args)
+    bars, quality = clean_bars(bars)
+    report = optimize_auto_replay_profiles(
+        base_config=config,
+        bars=bars,
+        output_dir=args.reports_dir,
+        summary_path=args.out,
+        step=args.step,
+        max_cycles=args.cycles,
+        data_quality=_data_quality_payload(quality),
+    )
+    best = report["bestProfile"]
+    metrics = best["metrics"]
+    print(f"Optimized profiles: {report['readyProfileCount']}/{report['profileCount']} paper-ready")
+    print(f"Best profile: {best['profile']['name']} / score: {best['optimizationScore']:.2f}")
+    print(
+        "Best metrics: "
+        f"return={float(metrics.get('return', 0.0) or 0.0):.2%} "
+        f"drawdown={float(metrics.get('maxDrawdown', 0.0) or 0.0):.2%} "
+        f"profitFactor={float(metrics.get('profitFactor', 0.0) or 0.0):.2f} "
+        f"recent={float(metrics.get('recentReturn', 0.0) or 0.0):.2%}"
+    )
+    if best["paperBlockers"]:
+        print(f"Best paper blockers: {', '.join(best['paperBlockers'])}")
+    print(f"Saved optimization report: {args.out}")
 
 
 def _build_strategy(config: BacktestConfig):
