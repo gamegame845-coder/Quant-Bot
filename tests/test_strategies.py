@@ -316,7 +316,13 @@ class StrategyTests(unittest.TestCase):
             cash=1_000,
             equity=1_000,
         )
-        conservative = create_strategy("adaptive_momentum", rebalance_every=1, breakout_entry_drawdown=0.12)
+        conservative = create_strategy(
+            "adaptive_momentum",
+            rebalance_every=1,
+            breakout_entry_drawdown=0.12,
+            participation_floor_weight=0.0,
+            anchored_risk_on_participation_floor_weight=0.0,
+        )
         breakout = create_strategy("adaptive_momentum", rebalance_every=1)
 
         self.assertEqual(conservative.generate_targets(context).get("MOMO", 0.0), 0.0)

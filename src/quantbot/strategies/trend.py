@@ -232,9 +232,10 @@ class AdaptiveMomentumStrategy(Strategy):
     core_weight: float = 0.20
     breadth_core_weight: float = 0.30
     satellite_core_weight: float = 0.00
-    participation_floor_weight: float = 0.55
+    participation_floor_weight: float = 0.75
+    unanchored_participation_floor_weight: float = 0.55
     anchored_risk_on_gross_weight: float = 0.86
-    anchored_risk_on_participation_floor_weight: float = 0.70
+    anchored_risk_on_participation_floor_weight: float = 0.85
     risk_off_weight: float = 0.45
     market_drawdown_window: int = 63
     stress_drawdown: float = 0.06
@@ -379,6 +380,11 @@ class AdaptiveMomentumStrategy(Strategy):
         if unanchored:
             base_gross *= self.korea_unanchored_gross_scale if self._is_korea_universe(active) else self.unanchored_gross_scale
         gross_weight = base_gross * exposure_scale
+        if unanchored:
+            participation_floor_weight = min(
+                participation_floor_weight,
+                max(0.0, self.unanchored_participation_floor_weight),
+            )
         core_targets = self._core_targets(context, active, gross_cap=gross_weight) if risk_on else {}
         if risk_on and not core_targets and self.breadth_core_weight > 0:
             core_targets = self._merge_targets(

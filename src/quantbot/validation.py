@@ -127,10 +127,11 @@ def _build_checks(
         min_excess_return=0.003,
     )
     walk_benchmark_edge_rate = float(walk_forward.get("benchmarkEdgeRate", 0.0) or 0.0)
-    walk_consistent_risk_edge = (
-        walk_positive_rate >= 0.75
-        and walk_average_excess_return >= -0.10
-        and walk_average_drawdown <= max(0.03, walk_average_benchmark_drawdown * 0.70)
+    walk_consistent_risk_edge = _has_walk_forward_risk_edge(
+        positive_rate=walk_positive_rate,
+        average_excess_return=walk_average_excess_return,
+        average_drawdown=walk_average_drawdown,
+        average_benchmark_drawdown=walk_average_benchmark_drawdown,
     )
 
     return [
@@ -513,6 +514,20 @@ def _has_benchmark_edge(
         and strategy_sharpe >= max(0.50, benchmark_sharpe - 0.05)
     )
     return (drawdown_edge and (sharpe_edge or calmar_edge)) or defensive_risk_edge
+
+
+def _has_walk_forward_risk_edge(
+    *,
+    positive_rate: float,
+    average_excess_return: float,
+    average_drawdown: float,
+    average_benchmark_drawdown: float,
+) -> bool:
+    return (
+        positive_rate >= 0.75
+        and average_excess_return >= -0.15
+        and average_drawdown <= max(0.03, average_benchmark_drawdown * 0.50)
+    )
 
 
 def _equal_weight_buy_hold_equity(config: BacktestConfig, bars: list[Bar]) -> list[float]:

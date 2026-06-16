@@ -44,6 +44,9 @@ class WebDashboardTests(unittest.TestCase):
         self.assertFalse(any("/" in symbol for symbol in payload["presets"]["all_assets"]))
         adaptive = next(item for item in payload["strategies"] if item["name"] == "adaptive_momentum")
         adaptive_params = {item["name"]: item["value"] for item in adaptive["params"]}
+        self.assertEqual(adaptive_params["participation_floor_weight"], 0.75)
+        self.assertEqual(adaptive_params["unanchored_participation_floor_weight"], 0.55)
+        self.assertEqual(adaptive_params["anchored_risk_on_participation_floor_weight"], 0.85)
         self.assertEqual(adaptive_params["risk_on_defensive_max_weight"], 0.12)
         self.assertEqual(adaptive_params["recovery_drawdown_scale"], 0.90)
         self.assertEqual(adaptive_params["recovery_momentum_threshold"], 0.10)

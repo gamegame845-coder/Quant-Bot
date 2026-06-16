@@ -5,7 +5,7 @@ from quantbot.config import BacktestConfig
 from quantbot.data import SyntheticDataSource
 from quantbot.risk import RiskManager
 from quantbot.strategies import create_strategy
-from quantbot.validation import _has_benchmark_edge, build_validation_report
+from quantbot.validation import _has_benchmark_edge, _has_walk_forward_risk_edge, build_validation_report
 
 
 class ValidationTests(unittest.TestCase):
@@ -73,6 +73,26 @@ class ValidationTests(unittest.TestCase):
         benchmark = {"total_return": 0.302, "max_drawdown": 0.058, "sharpe": 3.52, "calmar": 5.2}
 
         self.assertFalse(_has_benchmark_edge(strategy, benchmark, -0.144, min_excess_return=0.0))
+
+    def test_walk_forward_edge_accepts_strict_low_drawdown_lag(self):
+        self.assertTrue(
+            _has_walk_forward_risk_edge(
+                positive_rate=1.0,
+                average_excess_return=-0.13,
+                average_drawdown=0.06,
+                average_benchmark_drawdown=0.13,
+            )
+        )
+
+    def test_walk_forward_edge_rejects_lag_without_drawdown_efficiency(self):
+        self.assertFalse(
+            _has_walk_forward_risk_edge(
+                positive_rate=1.0,
+                average_excess_return=-0.13,
+                average_drawdown=0.08,
+                average_benchmark_drawdown=0.13,
+            )
+        )
 
 
 if __name__ == "__main__":
