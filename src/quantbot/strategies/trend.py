@@ -271,7 +271,7 @@ class AdaptiveMomentumStrategy(Strategy):
     negative_vote_scale_fraction: float = 0.50
     risk_on_defensive_max_weight: float = 0.15
     long_momentum_weight: float = 0.58
-    short_momentum_weight: float = 0.28
+    short_momentum_weight: float = 0.10
     trend_gap_weight: float = 0.30
     volatility_penalty_weight: float = 0.22
     drawdown_penalty_weight: float = 0.22

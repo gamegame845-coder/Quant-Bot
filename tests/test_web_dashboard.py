@@ -59,6 +59,7 @@ class WebDashboardTests(unittest.TestCase):
         self.assertEqual(adaptive_params["unanchored_gross_scale"], 0.90)
         self.assertEqual(adaptive_params["korea_unanchored_gross_scale"], 0.75)
         self.assertEqual(adaptive_params["korea_breadth_allocation_power"], 2.50)
+        self.assertEqual(adaptive_params["short_momentum_weight"], 0.10)
         self.assertEqual(adaptive_params["breakout_entry_drawdown"], 0.30)
         self.assertEqual(adaptive_params["breakout_entry_min_momentum"], 0.30)
         self.assertEqual(adaptive_params["breakout_entry_min_short_momentum"], 0.10)

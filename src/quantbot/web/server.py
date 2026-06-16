@@ -1434,7 +1434,7 @@ def strategy_param_schema(name: str) -> list[dict]:
             {"name": "range_position_weight", "type": "number", "value": 0.0},
             {"name": "risk_on_defensive_max_weight", "type": "number", "value": 0.15},
             {"name": "long_momentum_weight", "type": "number", "value": 0.58},
-            {"name": "short_momentum_weight", "type": "number", "value": 0.28},
+            {"name": "short_momentum_weight", "type": "number", "value": 0.10},
             {"name": "trend_gap_weight", "type": "number", "value": 0.30},
             {"name": "volatility_penalty_weight", "type": "number", "value": 0.22},
             {"name": "drawdown_penalty_weight", "type": "number", "value": 0.22},
