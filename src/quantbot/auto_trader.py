@@ -13,7 +13,6 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 from xml.etree import ElementTree as ET
 
-from quantbot.config import BacktestConfig
 from quantbot.data import AutoRouteDataSource, CcxtOhlcvSource, CsvDataSource, SyntheticDataSource, YahooFinanceSource
 from quantbot.indicators import bollinger, macd, max_drawdown, realized_volatility, returns, rsi, sma
 from quantbot.live_readiness import build_live_readiness_report

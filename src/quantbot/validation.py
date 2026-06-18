@@ -112,7 +112,6 @@ def _build_checks(
     holdout_drawdown = float(holdout_metrics.get("max_drawdown", 1.0) or 1.0)
     holdout_excess_return = float(holdout_benchmark.get("excessReturn", 0.0) or 0.0)
     walk_positive_rate = float(walk_forward.get("positiveRate", 0.0) or 0.0)
-    walk_positive_excess_rate = float(walk_forward.get("positiveExcessRate", 0.0) or 0.0)
     walk_average_excess_return = float(walk_forward.get("averageExcessReturn", 0.0) or 0.0)
     walk_average_drawdown = float(walk_forward.get("averageDrawdown", 1.0) or 1.0)
     walk_average_benchmark_drawdown = float(walk_forward.get("averageBenchmarkDrawdown", 0.0) or 0.0)

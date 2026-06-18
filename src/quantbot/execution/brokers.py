@@ -10,7 +10,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Protocol
 
-from quantbot.models import Order, OrderSide, Trade
+from quantbot.models import OrderSide, Trade
 from quantbot.risk import RiskManager
 
 
@@ -198,6 +198,35 @@ class TossSecuritiesScaffold:
         if client_order_id:
             payload["clientOrderId"] = self._client_order_id(client_order_id)
         return payload
+
+    def modify_order_payload(
+        self,
+        *,
+        order_type: str = "LIMIT",
+        quantity: float | None = None,
+        limit_price: float | None = None,
+        symbol: str | None = None,
+        confirm_high_value_order: bool = False,
+    ) -> dict:
+        normalized_type = order_type.strip().upper()
+        if normalized_type not in {"LIMIT", "MARKET"}:
+            raise ValueError("order_type must be LIMIT or MARKET")
+        payload = {"orderType": normalized_type}
+        if normalized_type == "LIMIT":
+            if limit_price is None:
+                raise ValueError("limit_price is required for LIMIT modify orders")
+            price_symbol = self._toss_symbol(symbol or "AAPL")
+            payload["price"] = self._limit_price_string(price_symbol, limit_price)
+        elif limit_price is not None:
+            raise ValueError("limit_price is not allowed for MARKET modify orders")
+        if quantity is not None:
+            payload["quantity"] = self._whole_share_quantity(quantity)
+        if confirm_high_value_order:
+            payload["confirmHighValueOrder"] = True
+        return payload
+
+    def cancel_order_payload(self) -> dict:
+        return {}
 
     def place_market_order(self, symbol: str, side: OrderSide, quantity: float, reason: str = "") -> Trade:
         if quantity <= 0:

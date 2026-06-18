@@ -94,6 +94,58 @@ def main() -> None:
     preflight_gate.add_argument("--summary", default="reports/no_money_validation_summary_latest.json")
     preflight_gate.add_argument("--out", default="reports/preflight_gate_latest.json")
 
+    profit_expectation = subparsers.add_parser(
+        "profit-expectation-gate",
+        help="Evaluate whether no-money evidence supports a capped profit-expectation live probe",
+    )
+    profit_expectation.add_argument("--summary", default="reports/no_money_validation_summary_latest.json")
+    profit_expectation.add_argument("--out", default="reports/profit_expectation_gate_latest.json")
+    profit_expectation.add_argument("--no-update-summary", action="store_true")
+
+    forward_validation = subparsers.add_parser(
+        "forward-validation-gate",
+        help="Evaluate repeated no-money shadow sessions before any tiny live probe",
+    )
+    forward_validation.add_argument("--summary", default="reports/no_money_validation_summary_latest.json")
+    forward_validation.add_argument("--reports-dir", default="reports")
+    forward_validation.add_argument("--out", default="reports/forward_validation_gate_latest.json")
+    forward_validation.add_argument("--min-sessions", type=int, default=20)
+    forward_validation.add_argument("--min-sessions-with-orders", type=int, default=5)
+    forward_validation.add_argument("--since", help="Only count shadow reports generated at or after this ISO timestamp")
+    forward_validation.add_argument("--no-update-summary", action="store_true")
+
+    validation_campaign = subparsers.add_parser(
+        "validation-campaign",
+        help="Summarize the current no-money validation campaign and next automatic action",
+    )
+    validation_campaign.add_argument("--summary", default="reports/no_money_validation_summary_latest.json")
+    validation_campaign.add_argument("--forward", default="reports/forward_validation_gate_latest.json")
+    validation_campaign.add_argument("--profit", default="reports/profit_expectation_gate_latest.json")
+    validation_campaign.add_argument("--preflight", default="reports/preflight_gate_latest.json")
+    validation_campaign.add_argument("--out", default="reports/validation_campaign_latest.json")
+    validation_campaign.add_argument("--no-update-summary", action="store_true")
+
+    shadow_execution = subparsers.add_parser(
+        "shadow-execution",
+        help="Review current auto-trader orders with protected execution policy without broker calls",
+    )
+    shadow_execution.add_argument("--source", choices=["synthetic", "csv", "yahoo", "auto"], default="yahoo")
+    shadow_execution.add_argument("--symbols", nargs="+", default=["QQQ", "XLK", "SMH", "AAPL", "MSFT", "NVDA"])
+    shadow_execution.add_argument("--capital", type=float, default=1_000.0)
+    shadow_execution.add_argument("--rows", type=int, default=260)
+    shadow_execution.add_argument("--top-k", type=int, default=3)
+    shadow_execution.add_argument("--csv-path")
+    shadow_execution.add_argument("--disable-news", action="store_true")
+    shadow_execution.add_argument("--toss-market-data", action="store_true", help="Use Toss read-only prices/orderbook for shadow policy review")
+    shadow_execution.add_argument("--state-path", default="reports/shadow_execution_state.json")
+    shadow_execution.add_argument("--out", default="reports/shadow_execution_latest.json")
+
+    lifecycle_validation = subparsers.add_parser(
+        "order-lifecycle-validate",
+        help="Validate no-money partial-fill, replace, cancel, and reconciliation flow",
+    )
+    lifecycle_validation.add_argument("--out", default="reports/order_lifecycle_validation_latest.json")
+
     web = subparsers.add_parser("web", help="Run the local web dashboard")
     web.add_argument("--host", default="127.0.0.1")
     web.add_argument("--port", type=int, default=8765)
@@ -137,6 +189,16 @@ def main() -> None:
         _run_auto_optimize(args)
     elif args.command == "preflight-gate":
         _run_preflight_gate(args)
+    elif args.command == "profit-expectation-gate":
+        _run_profit_expectation_gate(args)
+    elif args.command == "forward-validation-gate":
+        _run_forward_validation_gate(args)
+    elif args.command == "validation-campaign":
+        _run_validation_campaign(args)
+    elif args.command == "shadow-execution":
+        _run_shadow_execution(args)
+    elif args.command == "order-lifecycle-validate":
+        _run_order_lifecycle_validate(args)
     elif args.command == "web":
         from quantbot.web.server import run_server
 
@@ -339,6 +401,78 @@ def _run_preflight_gate(args) -> None:
     print(f"Saved preflight gate: {args.out}")
 
 
+def _run_profit_expectation_gate(args) -> None:
+    from quantbot.profit_expectation import write_profit_expectation_gate
+
+    report = write_profit_expectation_gate(
+        args.summary,
+        args.out,
+        update_summary=not args.no_update_summary,
+    )
+    print(f"Profit expectation ready: {report['profitExpectationReady']}")
+    print(f"Profit expectation score: {report['profitExpectationScore']}")
+    print(f"Tiny live probe technically ready: {report['tinyLiveProbeTechnicallyReady']}")
+    print(f"Forward validation ready: {report['forwardValidationReady']}")
+    print(f"Ready for tiny live probe: {report['readyForTinyLiveProbe']}")
+    print(f"Ready for scaled live: {report['readyForScaledLive']}")
+    print(f"Profit guaranteed: {report['profitGuaranteed']}")
+    if report["blockers"]:
+        print(f"No-money blockers: {', '.join(report['blockers'])}")
+    if report["liveProbeBlockers"]:
+        print(f"Live probe blockers: {', '.join(report['liveProbeBlockers'])}")
+    print(report["verdict"])
+    print(f"Saved profit expectation gate: {args.out}")
+
+
+def _run_forward_validation_gate(args) -> None:
+    from quantbot.forward_validation import write_forward_validation_gate
+
+    report = write_forward_validation_gate(
+        summary_path=args.summary,
+        reports_dir=args.reports_dir,
+        output_path=args.out,
+        min_sessions=args.min_sessions,
+        min_sessions_with_orders=args.min_sessions_with_orders,
+        since=args.since,
+        update_summary=not args.no_update_summary,
+    )
+    summary = report["summary"]
+    print(f"Forward validation ready: {report['forwardValidationReady']}")
+    if summary.get("validationStartAt"):
+        print(f"Validation start: {summary['validationStartAt']}")
+    print(f"Forward sessions: {summary['sessionCount']} / {summary['requiredSessionCount']}")
+    print(f"Sessions with orders: {summary['sessionsWithOrders']} / {summary['requiredSessionsWithOrders']}")
+    print(f"Blocked order rate: {float(summary['blockedOrderRate']):.2%}")
+    print(f"Profit guaranteed: {report['profitGuaranteed']}")
+    if report["blockers"]:
+        print(f"Blockers: {', '.join(report['blockers'])}")
+    if report["warnings"]:
+        print(f"Warnings: {', '.join(report['warnings'])}")
+    print(report["verdict"])
+    print(f"Saved forward validation gate: {args.out}")
+
+
+def _run_validation_campaign(args) -> None:
+    from quantbot.validation_campaign import write_validation_campaign_report
+
+    report = write_validation_campaign_report(
+        summary_path=args.summary,
+        forward_path=args.forward,
+        profit_path=args.profit,
+        preflight_path=args.preflight,
+        output_path=args.out,
+        update_summary=not args.no_update_summary,
+    )
+    summary = report["summary"]
+    print(f"No-money validation ready: {report['noMoneyValidationReady']}")
+    print(f"Time gated: {report['timeGated']}")
+    print(f"Forward sessions: {summary['forwardSessionCount']} / {summary['requiredForwardSessionCount']}")
+    print(f"Sessions with orders: {summary['sessionsWithOrders']} / {summary['requiredSessionsWithOrders']}")
+    print(f"Live trading allowed: {report['liveTradingAllowed']}")
+    print(report["automationDirective"])
+    print(f"Saved validation campaign: {args.out}")
+
+
 def _run_auto_optimize(args) -> None:
     from quantbot.auto_optimizer import optimize_auto_replay_profiles
     from quantbot.auto_trader import AutoTradeConfig
@@ -378,6 +512,58 @@ def _run_auto_optimize(args) -> None:
     if best["paperBlockers"]:
         print(f"Best paper blockers: {', '.join(best['paperBlockers'])}")
     print(f"Saved optimization report: {args.out}")
+
+
+def _run_shadow_execution(args) -> None:
+    from quantbot.auto_trader import AutoTradeConfig
+    from quantbot.shadow_execution import build_shadow_execution_report
+
+    config = AutoTradeConfig(
+        source=args.source,
+        symbols=args.symbols,
+        initial_capital=args.capital,
+        rows=args.rows,
+        top_k=args.top_k,
+        csv_path=args.csv_path,
+        use_news=not args.disable_news,
+    )
+    report = build_shadow_execution_report(
+        config,
+        state_path=args.state_path,
+        report_path=args.out,
+        market_data_client=_toss_market_data_client(args.toss_market_data),
+    )
+    print(f"Shadow orders: {report['intendedOrderCount']}")
+    print(f"Policy approved: {report['approvedCount']} / blocked: {report['blockedCount']}")
+    print(
+        "Market data: "
+        f"{report['marketData']['provider']} prices={report['marketData']['priceCount']} "
+        f"orderbooks={report['marketData']['orderbookCount']} realtimeReady={report['realtimeDataReady']}"
+    )
+    print(f"Order API called: {report['orderApiCalled']}")
+    if report["notes"]:
+        print(report["notes"][0])
+    print(f"Saved shadow execution report: {args.out}")
+
+
+def _toss_market_data_client(enabled: bool):
+    if not enabled:
+        return None
+    from quantbot.execution import TossMarketDataClient
+
+    return TossMarketDataClient()
+
+
+def _run_order_lifecycle_validate(args) -> None:
+    from quantbot.execution import build_lifecycle_validation_report
+
+    report = build_lifecycle_validation_report(args.out)
+    print(f"Order lifecycle passed: {report['passed']}")
+    failed = [check["key"] for check in report["checks"] if not check["passed"]]
+    if failed:
+        print(f"Failed checks: {', '.join(failed)}")
+    print(f"Order API called: {report['orderApiCalled']}")
+    print(f"Saved lifecycle report: {args.out}")
 
 
 def _build_strategy(config: BacktestConfig):

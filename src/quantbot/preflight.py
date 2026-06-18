@@ -39,7 +39,21 @@ def build_preflight_gate(summary: dict) -> dict:
     paper_blockers = sorted(replay_blockers - ACTIVATION_BLOCKERS)
     robust = summary.get("robustBacktest", {})
     toss = summary.get("tossNoMoneyApi", {})
+    shadow = summary.get("shadowExecution", {})
+    lifecycle = summary.get("orderLifecycleValidation", {})
     test_suite = summary.get("testSuite", {})
+    shadow_present = bool(shadow)
+    lifecycle_present = bool(lifecycle)
+    shadow_orders = shadow.get("orders", []) if isinstance(shadow.get("orders", []), list) else []
+    shadow_order_count = int(shadow.get("intendedOrderCount", 0) or 0)
+    shadow_reviewed = (
+        not shadow_present
+        or (
+            not bool(shadow.get("orderApiCalled"))
+            and not bool(shadow.get("brokerCalled"))
+            and shadow_order_count == len(shadow_orders)
+        )
+    )
 
     checks = [
         _check(
@@ -135,6 +149,63 @@ def build_preflight_gate(summary: dict) -> dict:
             "live disabled, blocked, orderApiCalled=false",
         ),
         _check(
+            "shadow_execution_review",
+            "Shadow execution review",
+            shadow_reviewed,
+            "blocker",
+            "Shadow execution must review all current order candidates without broker/order API calls.",
+            {
+                "present": shadow_present,
+                "intendedOrderCount": shadow_order_count if shadow_present else None,
+                "reviewedOrderCount": len(shadow_orders) if shadow_present else None,
+                "brokerCalled": shadow.get("brokerCalled") if shadow_present else None,
+                "orderApiCalled": shadow.get("orderApiCalled") if shadow_present else None,
+            },
+            "all intended orders reviewed, broker/order API false",
+        ),
+        _check(
+            "shadow_execution_policy",
+            "Shadow execution policy",
+            not shadow_present
+            or shadow_order_count == 0
+            or bool(shadow.get("allOrdersPolicyApproved")),
+            "warning",
+            "Current shadow orders should pass protected-limit policy before any live activation.",
+            {
+                "intendedOrderCount": shadow_order_count if shadow_present else None,
+                "approvedCount": shadow.get("approvedCount") if shadow_present else None,
+                "blockedCount": shadow.get("blockedCount") if shadow_present else None,
+                "notes": shadow.get("notes") if shadow_present else None,
+            },
+            "no current orders or all policy-approved",
+        ),
+        _check(
+            "shadow_market_data",
+            "Shadow market data",
+            not shadow_present or bool(shadow.get("realtimeDataReady")),
+            "warning",
+            "Live-grade shadow execution needs fresh Toss prices/orderbooks, not historical daily bars.",
+            shadow.get("marketData") if shadow_present else None,
+            "realtimeDataReady=true",
+        ),
+        _check(
+            "order_lifecycle_validation",
+            "Order lifecycle validation",
+            not lifecycle_present
+            or (
+                bool(lifecycle.get("passed"))
+                and not bool(lifecycle.get("orderApiCalled"))
+            ),
+            "warning",
+            "Partial fills, replacement, cancellation, and reconciliation should pass in no-money validation.",
+            {
+                "present": lifecycle_present,
+                "passed": lifecycle.get("passed") if lifecycle_present else None,
+                "orderApiCalled": lifecycle.get("orderApiCalled") if lifecycle_present else None,
+            },
+            "passed=true and orderApiCalled=false",
+        ),
+        _check(
             "test_suite",
             "Automated tests",
             "passed" in str(test_suite.get("pythonUnittest", "")).lower()
@@ -149,6 +220,12 @@ def build_preflight_gate(summary: dict) -> dict:
     warning_failures = [check for check in checks if check.severity == "warning" and not check.passed]
     paper_shadow_ready = not blocker_failures
     activation_blockers = sorted(replay_blockers & ACTIVATION_BLOCKERS)
+    if shadow_present and shadow_order_count > 0 and not bool(shadow.get("allOrdersPolicyApproved")):
+        activation_blockers.append("shadow_execution_policy")
+    if shadow_present and not bool(shadow.get("realtimeDataReady")):
+        activation_blockers.append("shadow_market_data")
+    if lifecycle_present and not bool(lifecycle.get("passed")):
+        activation_blockers.append("order_lifecycle_validation")
     live_trading_ready = False
     return {
         "kind": "preflight_gate",

@@ -297,6 +297,19 @@ class AutoTraderTests(unittest.TestCase):
         self.assertEqual(trade.quantity, 2.0)
         self.assertEqual(trade.price, 185.76)
 
+    def test_toss_scaffold_builds_modify_and_cancel_payloads(self):
+        broker = TossSecuritiesScaffold(risk_manager=RiskManager())
+
+        modify_us = broker.modify_order_payload(order_type="LIMIT", quantity=2, limit_price=100.12, symbol="AAPL")
+        modify_kr = broker.modify_order_payload(order_type="LIMIT", quantity=2, limit_price=72000, symbol="005930.KS")
+        cancel = broker.cancel_order_payload()
+
+        self.assertEqual(modify_us["orderType"], "LIMIT")
+        self.assertEqual(modify_us["quantity"], "2")
+        self.assertEqual(modify_us["price"], "100.12")
+        self.assertEqual(modify_kr["price"], "72000")
+        self.assertEqual(cancel, {})
+
     def test_toss_scaffold_includes_official_account_header(self):
         broker = TossSecuritiesScaffold(
             risk_manager=RiskManager(),

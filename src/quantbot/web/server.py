@@ -26,7 +26,6 @@ from quantbot.data import (
 from quantbot.env import load_environment
 from quantbot.execution import PaperBroker, TradingRunner
 from quantbot.goals import build_goal_plan
-from quantbot.monitoring import build_health_report, serialize_health
 from quantbot.reporting import write_result
 from quantbot.risk import RiskConfig, RiskManager
 from quantbot.robustness import build_robustness_report
@@ -861,6 +860,55 @@ def list_reports(project_root: Path) -> list[dict]:
                     "validation_score": payload.get("score"),
                     "ready_for_live": payload.get("readyForLive"),
                     "validation_verdict": payload.get("verdict", ""),
+                }
+            )
+            continue
+        if payload.get("kind") == "profit_expectation_gate":
+            evidence = payload.get("evidenceSummary", {})
+            replay = evidence.get("historicalReplay", {}) if isinstance(evidence, dict) else {}
+            reports.append(
+                {
+                    "name": path.name,
+                    "path": str(path.relative_to(project_root)).replace("\\", "/"),
+                    "strategy": "profit_expectation_gate",
+                    "final_equity": payload.get("profitExpectationScore", 0),
+                    "total_return": replay.get("return", 0),
+                    "max_drawdown": replay.get("drawdown", 0),
+                    "validation_score": payload.get("profitExpectationScore"),
+                    "ready_for_live": payload.get("readyForTinyLiveProbe"),
+                    "validation_verdict": payload.get("verdict", ""),
+                }
+            )
+            continue
+        if payload.get("kind") == "forward_validation_gate":
+            summary = payload.get("summary", {}) if isinstance(payload.get("summary"), dict) else {}
+            reports.append(
+                {
+                    "name": path.name,
+                    "path": str(path.relative_to(project_root)).replace("\\", "/"),
+                    "strategy": "forward_validation_gate",
+                    "final_equity": summary.get("sessionCount", 0),
+                    "total_return": summary.get("approvedOrderCount", 0),
+                    "max_drawdown": summary.get("blockedOrderRate", 0),
+                    "validation_score": summary.get("sessionCount"),
+                    "ready_for_live": payload.get("forwardValidationReady"),
+                    "validation_verdict": payload.get("verdict", ""),
+                }
+            )
+            continue
+        if payload.get("kind") == "validation_campaign":
+            summary = payload.get("summary", {}) if isinstance(payload.get("summary"), dict) else {}
+            reports.append(
+                {
+                    "name": path.name,
+                    "path": str(path.relative_to(project_root)).replace("\\", "/"),
+                    "strategy": "validation_campaign",
+                    "final_equity": summary.get("forwardSessionCount", 0),
+                    "total_return": summary.get("sessionsWithOrders", 0),
+                    "max_drawdown": summary.get("blockedOrderRate", 0),
+                    "validation_score": summary.get("profitExpectationScore"),
+                    "ready_for_live": payload.get("noMoneyValidationReady"),
+                    "validation_verdict": payload.get("automationDirective", ""),
                 }
             )
             continue

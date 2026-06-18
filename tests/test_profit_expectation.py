@@ -1,0 +1,206 @@
+import json
+import tempfile
+import unittest
+from datetime import UTC, datetime
+from pathlib import Path
+
+from quantbot.profit_expectation import build_profit_expectation_gate, write_profit_expectation_gate
+
+
+class ProfitExpectationGateTests(unittest.TestCase):
+    def test_gate_clears_no_money_expectation_but_blocks_live_money_without_manual_approval(self):
+        report = build_profit_expectation_gate(_summary())
+
+        self.assertTrue(report["profitExpectationReady"])
+        self.assertEqual(report["profitExpectationScore"], 100)
+        self.assertTrue(report["tinyLiveProbeTechnicallyReady"])
+        self.assertFalse(report["readyForTinyLiveProbe"])
+        self.assertFalse(report["readyForScaledLive"])
+        self.assertFalse(report["profitGuaranteed"])
+        self.assertEqual(report["blockers"], [])
+        self.assertEqual(report["liveProbeBlockers"], ["manual_small-money_approval"])
+
+    def test_gate_blocks_if_any_order_api_was_called(self):
+        summary = _summary()
+        summary["shadowExecution"]["orderApiCalled"] = True
+
+        report = build_profit_expectation_gate(summary)
+
+        self.assertFalse(report["profitExpectationReady"])
+        self.assertIn("no_money_integrity", report["blockers"])
+        self.assertIn("shadow_execution_realtime_policy", report["blockers"])
+        self.assertFalse(report["profitGuaranteed"])
+
+    def test_gate_requires_additional_market_robustness(self):
+        summary = _summary()
+        summary["additionalValidatedBacktests"][0]["robustScore"] = 70
+
+        report = build_profit_expectation_gate(summary)
+
+        self.assertFalse(report["profitExpectationReady"])
+        self.assertIn("additional_market_robustness", report["blockers"])
+
+    def test_gate_keeps_live_probe_blocked_until_forward_validation_clears(self):
+        summary = _summary()
+        summary["forwardValidationGate"]["forwardValidationReady"] = False
+        summary["forwardValidationGate"]["blockers"] = ["minimum_forward_sessions"]
+
+        report = build_profit_expectation_gate(summary)
+
+        self.assertTrue(report["profitExpectationReady"])
+        self.assertTrue(report["tinyLiveProbeTechnicallyReady"])
+        self.assertFalse(report["forwardValidationReady"])
+        self.assertFalse(report["readyForTinyLiveProbe"])
+        self.assertIn("forward_validation_gate", report["liveProbeBlockers"])
+        self.assertIn("forward_validation_evidence", report["deploymentBlockers"])
+
+    def test_write_gate_updates_summary_projection(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            summary_path = root / "summary.json"
+            out_path = root / "profit_gate.json"
+            summary_path.write_text(json.dumps(_summary()), encoding="utf-8")
+
+            report = write_profit_expectation_gate(summary_path, out_path)
+            updated = json.loads(summary_path.read_text(encoding="utf-8"))
+
+            self.assertTrue(out_path.exists())
+            self.assertTrue(report["profitExpectationReady"])
+            self.assertTrue(updated["profitExpectationGate"]["profitExpectationReady"])
+            self.assertFalse(updated["profitExpectationGate"]["profitGuaranteed"])
+
+
+def _summary():
+    now = datetime.now(tz=UTC).isoformat()
+    return {
+        "generatedAt": now,
+        "noMoneyMode": True,
+        "orderApiCalled": False,
+        "historicalAutoReplay": {
+            "executedCycles": 120,
+            "blockers": ["broker_contract", "order_mapping_reviewed"],
+            "summary": {
+                "paperProfitPct": 0.49,
+                "paperMaxDrawdown": 0.08,
+                "paperProfitFactor": 1.79,
+                "paperExpectancy": 0.003,
+                "paperRecentReturn": 0.12,
+                "paperRecentProfitFactor": 2.0,
+                "paperPositiveCycleRate": 0.56,
+                "paperReturnToDrawdown": 6.1,
+            },
+        },
+        "autoOptimization": {
+            "readyProfileCount": 4,
+            "profileCount": 4,
+            "bestProfile": {
+                "paperReady": True,
+                "paperBlockers": [],
+                "metrics": {
+                    "return": 0.35,
+                    "maxDrawdown": 0.07,
+                    "profitFactor": 1.6,
+                    "expectancy": 0.002,
+                },
+            },
+        },
+        "robustBacktest": _robust_report("US growth", robust_score=91),
+        "additionalValidatedBacktests": [_robust_report("Korea large-cap", robust_score=98)],
+        "tossNoMoneyApi": {
+            "pricesOk": True,
+            "orderbooksOk": True,
+            "accountsOk": True,
+            "holdingsOk": True,
+            "ordersReadOnlyOk": True,
+            "liveTradingEnabled": "false",
+            "liveOrderBlockedBeforeNetwork": True,
+            "orderApiCalled": False,
+            "errors": [],
+        },
+        "shadowExecution": {
+            "generatedAt": now,
+            "noMoneyMode": True,
+            "orderApiCalled": False,
+            "brokerCalled": False,
+            "realtimeDataReady": True,
+            "selectedSymbols": ["XLK"],
+            "intendedOrderCount": 1,
+            "approvedCount": 1,
+            "blockedCount": 0,
+            "allOrdersPolicyApproved": True,
+            "marketData": {"provider": "toss", "priceCount": 10, "orderbookCount": 10, "errors": []},
+            "orders": [{"symbol": "XLK", "policyApproved": True}],
+        },
+        "additionalShadowExecutions": [
+            {
+                "generatedAt": now,
+                "noMoneyMode": True,
+                "orderApiCalled": False,
+                "brokerCalled": False,
+                "realtimeDataReady": True,
+                "intendedOrderCount": 0,
+                "approvedCount": 0,
+                "blockedCount": 0,
+                "allOrdersPolicyApproved": False,
+                "orders": [],
+            }
+        ],
+        "tossOrderContractAudit": {
+            "orderCreatePathPresent": True,
+            "orderListPathPresent": True,
+            "orderDetailPathPresent": True,
+            "orderModifyPathPresent": True,
+            "orderCancelPathPresent": True,
+            "limitPayloadMatchesRequired": True,
+            "marketPayloadMatchesRequired": True,
+            "limitPayloadUsesAllowedKeys": True,
+            "marketPayloadUsesAllowedKeys": True,
+            "modifyPayloadMatchesRequired": True,
+            "modifyPayloadUsesAllowedKeys": True,
+            "cancelPayloadIsEmptyObject": True,
+            "liveOrderApiCalled": False,
+            "liveOrderStillBlocked": True,
+            "remainingForLive": ["manual_small-money_approval"],
+        },
+        "forwardValidationGate": {
+            "forwardValidationReady": True,
+            "sessionCount": 20,
+            "requiredSessionCount": 20,
+            "blockers": [],
+        },
+        "orderLifecycleValidation": {
+            "passed": True,
+            "orderApiCalled": False,
+            "checks": [
+                {"key": "no_overfill", "passed": True},
+                {"key": "partial_fill_reconciliation", "passed": True},
+                {"key": "replace_flow", "passed": True},
+                {"key": "cancel_remaining_flow", "passed": True},
+            ],
+        },
+        "testSuite": {
+            "pythonUnittest": "112 tests passed",
+            "pythonLint": "ruff check src tests passed",
+            "javascriptSyntax": "node --check app.js passed",
+        },
+    }
+
+
+def _robust_report(scope: str, robust_score: int):
+    return {
+        "marketScope": scope,
+        "validationReady": True,
+        "validationScore": 98,
+        "robustPaperReady": True,
+        "robustEdgeConfirmed": True,
+        "robustScore": robust_score,
+        "metrics": {
+            "total_return": 0.35,
+            "max_drawdown": 0.07,
+            "sharpe": 1.4,
+        },
+    }
+
+
+if __name__ == "__main__":
+    unittest.main()
