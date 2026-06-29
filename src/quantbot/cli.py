@@ -125,6 +125,21 @@ def main() -> None:
     validation_campaign.add_argument("--out", default="reports/validation_campaign_latest.json")
     validation_campaign.add_argument("--no-update-summary", action="store_true")
 
+    offline_hardening = subparsers.add_parser(
+        "offline-hardening-gate",
+        help="Run no-money offline cost and multi-market hardening scenarios",
+    )
+    offline_hardening.add_argument("--summary", default="reports/no_money_validation_summary_latest.json")
+    offline_hardening.add_argument("--reports-dir", default="reports/offline_hardening")
+    offline_hardening.add_argument("--out", default="reports/offline_hardening_gate_latest.json")
+    offline_hardening.add_argument("--rows", type=int, default=260)
+    offline_hardening.add_argument("--cycles", type=int, default=80)
+    offline_hardening.add_argument("--step", type=int, default=5)
+    offline_hardening.add_argument("--top-k", type=int, default=5)
+    offline_hardening.add_argument("--us-symbols", nargs="+")
+    offline_hardening.add_argument("--korea-symbols", nargs="+")
+    offline_hardening.add_argument("--no-update-summary", action="store_true")
+
     shadow_execution = subparsers.add_parser(
         "shadow-execution",
         help="Review current auto-trader orders with protected execution policy without broker calls",
@@ -137,6 +152,11 @@ def main() -> None:
     shadow_execution.add_argument("--csv-path")
     shadow_execution.add_argument("--disable-news", action="store_true")
     shadow_execution.add_argument("--toss-market-data", action="store_true", help="Use Toss read-only prices/orderbook for shadow policy review")
+    shadow_execution.add_argument(
+        "--disable-toss-market-data-fallback",
+        action="store_true",
+        help="Disable automatic symbol exclusion fallback when a Toss orderbook endpoint is rate-limited",
+    )
     shadow_execution.add_argument("--state-path", default="reports/shadow_execution_state.json")
     shadow_execution.add_argument("--out", default="reports/shadow_execution_latest.json")
 
@@ -195,6 +215,8 @@ def main() -> None:
         _run_forward_validation_gate(args)
     elif args.command == "validation-campaign":
         _run_validation_campaign(args)
+    elif args.command == "offline-hardening-gate":
+        _run_offline_hardening_gate(args)
     elif args.command == "shadow-execution":
         _run_shadow_execution(args)
     elif args.command == "order-lifecycle-validate":
@@ -473,6 +495,44 @@ def _run_validation_campaign(args) -> None:
     print(f"Saved validation campaign: {args.out}")
 
 
+def _run_offline_hardening_gate(args) -> None:
+    from quantbot.offline_hardening import (
+        default_offline_hardening_scenarios,
+        run_offline_hardening_gate,
+    )
+
+    scenarios = default_offline_hardening_scenarios(
+        us_symbols=args.us_symbols,
+        korea_symbols=args.korea_symbols,
+        rows=args.rows,
+        cycles=args.cycles,
+        step=args.step,
+        top_k=args.top_k,
+    )
+    report = run_offline_hardening_gate(
+        scenarios=scenarios,
+        output_path=args.out,
+        reports_dir=args.reports_dir,
+        summary_path=args.summary,
+        update_summary=not args.no_update_summary,
+    )
+    print(f"Offline hardening ready: {report['offlineHardeningReady']}")
+    print(f"Scenarios passed: {report['passedScenarioCount']} / {report['scenarioCount']}")
+    print(f"Markets covered: {', '.join(report['marketsCovered'])}")
+    if report["blockers"]:
+        print(f"Blockers: {', '.join(report['blockers'])}")
+    for scenario in report["scenarios"]:
+        metrics = scenario["metrics"]
+        print(
+            f"{scenario['name']}: pass={scenario['passed']} "
+            f"return={float(metrics.get('return', 0.0) or 0.0):.2%} "
+            f"dd={float(metrics.get('drawdown', 0.0) or 0.0):.2%} "
+            f"pf={float(metrics.get('profitFactor', 0.0) or 0.0):.2f}"
+        )
+    print(report["verdict"])
+    print(f"Saved offline hardening gate: {args.out}")
+
+
 def _run_auto_optimize(args) -> None:
     from quantbot.auto_optimizer import optimize_auto_replay_profiles
     from quantbot.auto_trader import AutoTradeConfig
@@ -532,6 +592,7 @@ def _run_shadow_execution(args) -> None:
         state_path=args.state_path,
         report_path=args.out,
         market_data_client=_toss_market_data_client(args.toss_market_data),
+        market_data_fallback=not args.disable_toss_market_data_fallback,
     )
     print(f"Shadow orders: {report['intendedOrderCount']}")
     print(f"Policy approved: {report['approvedCount']} / blocked: {report['blockedCount']}")
@@ -540,6 +601,18 @@ def _run_shadow_execution(args) -> None:
         f"{report['marketData']['provider']} prices={report['marketData']['priceCount']} "
         f"orderbooks={report['marketData']['orderbookCount']} realtimeReady={report['realtimeDataReady']}"
     )
+    if report.get("fallbackUsed"):
+        print(
+            "Market data fallback: "
+            f"{report.get('fallbackReason')} excluded={', '.join(report.get('excludedSymbols', []))}"
+        )
+    if report.get("dryRunOrderPayloadBlockedCount"):
+        print(
+            "Dry-run payload blocked: "
+            f"{report['dryRunOrderPayloadBlockedCount']} approved orders could not be mapped"
+        )
+    else:
+        print(f"Dry-run payload ready: {report.get('dryRunOrderPayloadCount', 0)}")
     print(f"Order API called: {report['orderApiCalled']}")
     if report["notes"]:
         print(report["notes"][0])

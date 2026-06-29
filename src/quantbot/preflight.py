@@ -54,6 +54,11 @@ def build_preflight_gate(summary: dict) -> dict:
             and shadow_order_count == len(shadow_orders)
         )
     )
+    shadow_payload_ready = (
+        not shadow_present
+        or shadow_order_count == 0
+        or bool(shadow.get("dryRunOrderPayloadReady", True))
+    )
 
     checks = [
         _check(
@@ -180,6 +185,20 @@ def build_preflight_gate(summary: dict) -> dict:
             "no current orders or all policy-approved",
         ),
         _check(
+            "shadow_dry_run_order_payload",
+            "Shadow dry-run order payload",
+            shadow_payload_ready,
+            "warning",
+            "Approved shadow orders should map to Toss dry-run order payloads without network calls.",
+            {
+                "intendedOrderCount": shadow_order_count if shadow_present else None,
+                "dryRunOrderPayloadReady": shadow.get("dryRunOrderPayloadReady") if shadow_present else None,
+                "dryRunOrderPayloadCount": shadow.get("dryRunOrderPayloadCount") if shadow_present else None,
+                "dryRunOrderPayloadBlockedCount": shadow.get("dryRunOrderPayloadBlockedCount") if shadow_present else None,
+            },
+            "dryRunOrderPayloadReady=true",
+        ),
+        _check(
             "shadow_market_data",
             "Shadow market data",
             not shadow_present or bool(shadow.get("realtimeDataReady")),
@@ -222,6 +241,8 @@ def build_preflight_gate(summary: dict) -> dict:
     activation_blockers = sorted(replay_blockers & ACTIVATION_BLOCKERS)
     if shadow_present and shadow_order_count > 0 and not bool(shadow.get("allOrdersPolicyApproved")):
         activation_blockers.append("shadow_execution_policy")
+    if shadow_present and not shadow_payload_ready:
+        activation_blockers.append("shadow_dry_run_order_payload")
     if shadow_present and not bool(shadow.get("realtimeDataReady")):
         activation_blockers.append("shadow_market_data")
     if lifecycle_present and not bool(lifecycle.get("passed")):

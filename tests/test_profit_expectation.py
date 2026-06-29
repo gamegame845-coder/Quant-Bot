@@ -40,6 +40,32 @@ class ProfitExpectationGateTests(unittest.TestCase):
         self.assertFalse(report["profitExpectationReady"])
         self.assertIn("additional_market_robustness", report["blockers"])
 
+    def test_gate_requires_offline_hardening(self):
+        summary = _summary()
+        summary["offlineHardeningGate"]["offlineHardeningReady"] = False
+        summary["offlineHardeningGate"]["blockers"] = ["offline_scenario_failures"]
+
+        report = build_profit_expectation_gate(summary)
+
+        self.assertFalse(report["profitExpectationReady"])
+        self.assertIn("offline_cost_and_market_hardening", report["blockers"])
+
+    def test_gate_blocks_failed_shadow_dry_run_order_payload(self):
+        summary = _summary()
+        summary["shadowExecution"]["dryRunOrderPayloadReady"] = False
+        summary["shadowExecution"]["dryRunOrderPayloadBlockedCount"] = 1
+        summary["shadowExecution"]["orders"][0]["dryRunOrderPayload"] = {
+            "ready": False,
+            "reason": "quantity_below_one_whole_share",
+            "noNetwork": True,
+        }
+
+        report = build_profit_expectation_gate(summary)
+
+        self.assertFalse(report["profitExpectationReady"])
+        self.assertIn("shadow_dry_run_order_payload", report["blockers"])
+        self.assertFalse(report["tinyLiveProbeTechnicallyReady"])
+
     def test_gate_keeps_live_probe_blocked_until_forward_validation_clears(self):
         summary = _summary()
         summary["forwardValidationGate"]["forwardValidationReady"] = False
@@ -106,6 +132,14 @@ def _summary():
         },
         "robustBacktest": _robust_report("US growth", robust_score=91),
         "additionalValidatedBacktests": [_robust_report("Korea large-cap", robust_score=98)],
+        "offlineHardeningGate": {
+            "offlineHardeningReady": True,
+            "scenarioCount": 3,
+            "passedScenarioCount": 3,
+            "marketsCovered": ["korea_stocks", "us_stocks"],
+            "blockers": [],
+            "report": "reports/offline_hardening_gate_latest.json",
+        },
         "tossNoMoneyApi": {
             "pricesOk": True,
             "orderbooksOk": True,
@@ -127,9 +161,12 @@ def _summary():
             "intendedOrderCount": 1,
             "approvedCount": 1,
             "blockedCount": 0,
+            "dryRunOrderPayloadReady": True,
+            "dryRunOrderPayloadCount": 1,
+            "dryRunOrderPayloadBlockedCount": 0,
             "allOrdersPolicyApproved": True,
             "marketData": {"provider": "toss", "priceCount": 10, "orderbookCount": 10, "errors": []},
-            "orders": [{"symbol": "XLK", "policyApproved": True}],
+            "orders": [{"symbol": "XLK", "policyApproved": True, "dryRunOrderPayload": {"ready": True}}],
         },
         "additionalShadowExecutions": [
             {
@@ -141,6 +178,9 @@ def _summary():
                 "intendedOrderCount": 0,
                 "approvedCount": 0,
                 "blockedCount": 0,
+                "dryRunOrderPayloadReady": True,
+                "dryRunOrderPayloadCount": 0,
+                "dryRunOrderPayloadBlockedCount": 0,
                 "allOrdersPolicyApproved": False,
                 "orders": [],
             }

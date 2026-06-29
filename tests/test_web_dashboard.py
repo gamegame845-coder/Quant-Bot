@@ -1,3 +1,4 @@
+import json
 import unittest
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -142,6 +143,40 @@ class WebDashboardTests(unittest.TestCase):
             self.assertEqual(row["validation_score"], 42)
             self.assertFalse(row["ready_for_live"])
             self.assertEqual(row["total_return"], 0.01)
+        finally:
+            report_path.unlink(missing_ok=True)
+
+    def test_forward_validation_progress_is_exposed_in_report_list(self):
+        root = Path.cwd()
+        report_path = root / "reports" / "unit_forward_validation_gate.json"
+        report_path.parent.mkdir(exist_ok=True)
+        report_path.write_text(
+            json.dumps(
+                {
+                    "kind": "forward_validation_gate",
+                    "forwardValidationReady": False,
+                    "blockers": ["minimum_forward_sessions"],
+                    "summary": {
+                        "sessionCount": 13,
+                        "requiredSessionCount": 20,
+                        "sessionsWithOrders": 6,
+                        "requiredSessionsWithOrders": 5,
+                        "blockedOrderRate": 0.0,
+                    },
+                    "verdict": "More independent market sessions are required.",
+                }
+            ),
+            encoding="utf-8",
+        )
+        try:
+            reports = list_reports(root)
+            row = next(item for item in reports if item["name"] == report_path.name)
+            self.assertEqual(row["strategy"], "forward_validation_gate")
+            self.assertEqual(row["progress_label"], "13/20")
+            self.assertEqual(row["order_progress_label"], "6/5")
+            self.assertEqual(row["remaining_sessions"], 7)
+            self.assertEqual(row["remaining_order_sessions"], 0)
+            self.assertIn("minimum_forward_sessions", row["blockers"])
         finally:
             report_path.unlink(missing_ok=True)
 

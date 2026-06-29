@@ -634,12 +634,18 @@ function renderReports(reports) {
   const fragment = document.createDocumentFragment();
   for (const report of reports) {
     const isReadiness = report.strategy === "auto_readiness";
+    const isValidationGate = ["forward_validation_gate", "validation_campaign"].includes(report.strategy);
+    const primaryMetric = report.progress_label
+      || (isReadiness ? `${formatInteger(report.validation_score)}/100` : formatMoney(report.final_equity));
+    const secondaryMetric = report.order_progress_label
+      || (isValidationGate ? formatInteger(report.total_return) : formatSignedPct(report.total_return));
+    const detail = report.status_detail || report.validation_verdict || "";
     const row = document.createElement("tr");
     row.innerHTML = `
       <td>${escapeHtml(report.path)}</td>
       <td>${escapeHtml(displayStrategyName(report.strategy || ""))}</td>
-      <td>${isReadiness ? `${formatInteger(report.validation_score)}/100` : formatMoney(report.final_equity)}</td>
-      <td class="${classFor(report.total_return)}">${formatSignedPct(report.total_return)}</td>
+      <td title="${escapeHtml(detail)}">${escapeHtml(primaryMetric)}</td>
+      <td class="${isValidationGate ? "" : classFor(report.total_return)}" title="${escapeHtml(detail)}">${escapeHtml(secondaryMetric)}</td>
       <td class="negative">${formatLossPct(report.max_drawdown)}</td>
       <td>${reportValidationBadge(report)}</td>
     `;

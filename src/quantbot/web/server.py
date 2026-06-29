@@ -882,33 +882,65 @@ def list_reports(project_root: Path) -> list[dict]:
             continue
         if payload.get("kind") == "forward_validation_gate":
             summary = payload.get("summary", {}) if isinstance(payload.get("summary"), dict) else {}
+            session_count = int(summary.get("sessionCount", 0) or 0)
+            required_sessions = int(summary.get("requiredSessionCount", 0) or 0)
+            order_sessions = int(summary.get("sessionsWithOrders", 0) or 0)
+            required_order_sessions = int(summary.get("requiredSessionsWithOrders", 0) or 0)
+            remaining_sessions = max(0, required_sessions - session_count)
+            remaining_order_sessions = max(0, required_order_sessions - order_sessions)
             reports.append(
                 {
                     "name": path.name,
                     "path": str(path.relative_to(project_root)).replace("\\", "/"),
                     "strategy": "forward_validation_gate",
-                    "final_equity": summary.get("sessionCount", 0),
-                    "total_return": summary.get("approvedOrderCount", 0),
+                    "final_equity": session_count,
+                    "total_return": order_sessions,
                     "max_drawdown": summary.get("blockedOrderRate", 0),
-                    "validation_score": summary.get("sessionCount"),
+                    "validation_score": session_count,
                     "ready_for_live": payload.get("forwardValidationReady"),
                     "validation_verdict": payload.get("verdict", ""),
+                    "progress_label": f"{session_count}/{required_sessions}",
+                    "order_progress_label": f"{order_sessions}/{required_order_sessions}",
+                    "remaining_sessions": remaining_sessions,
+                    "remaining_order_sessions": remaining_order_sessions,
+                    "blockers": payload.get("blockers", []),
+                    "status_detail": (
+                        f"remaining independent sessions={remaining_sessions}, "
+                        f"remaining order sessions={remaining_order_sessions}, "
+                        f"blocked order rate={float(summary.get('blockedOrderRate', 0) or 0):.2%}"
+                    ),
                 }
             )
             continue
         if payload.get("kind") == "validation_campaign":
             summary = payload.get("summary", {}) if isinstance(payload.get("summary"), dict) else {}
+            session_count = int(summary.get("forwardSessionCount", 0) or 0)
+            required_sessions = int(summary.get("requiredForwardSessionCount", 0) or 0)
+            order_sessions = int(summary.get("sessionsWithOrders", 0) or 0)
+            required_order_sessions = int(summary.get("requiredSessionsWithOrders", 0) or 0)
+            remaining_sessions = max(0, required_sessions - session_count)
+            remaining_order_sessions = max(0, required_order_sessions - order_sessions)
             reports.append(
                 {
                     "name": path.name,
                     "path": str(path.relative_to(project_root)).replace("\\", "/"),
                     "strategy": "validation_campaign",
-                    "final_equity": summary.get("forwardSessionCount", 0),
-                    "total_return": summary.get("sessionsWithOrders", 0),
+                    "final_equity": session_count,
+                    "total_return": order_sessions,
                     "max_drawdown": summary.get("blockedOrderRate", 0),
                     "validation_score": summary.get("profitExpectationScore"),
                     "ready_for_live": payload.get("noMoneyValidationReady"),
                     "validation_verdict": payload.get("automationDirective", ""),
+                    "progress_label": f"{session_count}/{required_sessions}",
+                    "order_progress_label": f"{order_sessions}/{required_order_sessions}",
+                    "remaining_sessions": remaining_sessions,
+                    "remaining_order_sessions": remaining_order_sessions,
+                    "blockers": summary.get("blockers", []),
+                    "status_detail": (
+                        f"remaining independent sessions={remaining_sessions}, "
+                        f"remaining order sessions={remaining_order_sessions}, "
+                        f"blocked order rate={float(summary.get('blockedOrderRate', 0) or 0):.2%}"
+                    ),
                 }
             )
             continue

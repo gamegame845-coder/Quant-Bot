@@ -57,6 +57,22 @@ class ForwardValidationGateTests(unittest.TestCase):
         self.assertIn("no_money_forward_integrity", gate["blockers"])
         self.assertIn("protected_policy_pass_rate", gate["blockers"])
 
+    def test_forward_gate_blocks_unmapped_dry_run_order_payloads(self):
+        reports = [_shadow(index) for index in range(20)]
+        reports[2]["dryRunOrderPayloadReady"] = False
+        reports[2]["dryRunOrderPayloadBlockedCount"] = 1
+
+        gate = build_forward_validation_gate(
+            summary=_summary(),
+            shadow_reports=reports,
+            min_sessions=20,
+            min_sessions_with_orders=5,
+        )
+
+        self.assertFalse(gate["forwardValidationReady"])
+        self.assertIn("dry_run_order_payload_coverage", gate["blockers"])
+        self.assertEqual(gate["summary"]["payloadReadySessions"], 19)
+
     def test_forward_gate_can_start_after_exploratory_shadow_reports(self):
         old_failed = _shadow(-1)
         old_failed["generatedAt"] = "2026-06-17T09:00:00+00:00"
@@ -183,6 +199,9 @@ def _shadow(index: int):
         "intendedOrderCount": order_count,
         "approvedCount": order_count,
         "blockedCount": 0,
+        "dryRunOrderPayloadReady": True,
+        "dryRunOrderPayloadCount": order_count,
+        "dryRunOrderPayloadBlockedCount": 0,
         "allOrdersPolicyApproved": bool(has_order),
         "orders": [{"symbol": symbols[0], "policyApproved": True}] if has_order else [],
     }

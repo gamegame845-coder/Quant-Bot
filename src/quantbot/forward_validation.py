@@ -58,6 +58,7 @@ def build_forward_validation_gate(
     approved_count = sum(_int(session.get("approvedCount")) for session in sessions)
     blocked_count = sum(_int(session.get("blockedCount")) for session in sessions)
     policy_ready_count = sum(1 for session in sessions if _shadow_session_policy_ready(session))
+    payload_ready_count = sum(1 for session in sessions if _shadow_session_payload_ready(session))
     realtime_ready_count = sum(1 for session in sessions if bool(session.get("realtimeDataReady")))
     no_money_clean_count = sum(1 for session in sessions if _shadow_session_no_money_clean(session))
     market_scopes = sorted({_market_scope(session) for session in sessions if _market_scope(session)})
@@ -145,6 +146,19 @@ def build_forward_validation_gate(
             f"all sessions policy-ready, blocked order rate <= {max_blocked_order_rate:.0%}",
         ),
         _check(
+            "dry_run_order_payload_coverage",
+            "Dry-run order payload coverage",
+            session_count > 0 and payload_ready_count == session_count,
+            "blocker",
+            "Every approved forward order candidate must map to a no-network Toss dry-run order payload.",
+            {
+                "payloadReadySessions": payload_ready_count,
+                "sessionCount": session_count,
+                "badSessions": [_session_identity(session) for session in sessions if not _shadow_session_payload_ready(session)],
+            },
+            "all sessions dryRunOrderPayloadReady=true or no approved orders",
+        ),
+        _check(
             "multi_market_forward_coverage",
             "Multi-market forward coverage",
             len(market_scopes) >= 2,
@@ -191,6 +205,7 @@ def build_forward_validation_gate(
             "noMoneyCleanSessions": no_money_clean_count,
             "realtimeReadySessions": realtime_ready_count,
             "policyReadySessions": policy_ready_count,
+            "payloadReadySessions": payload_ready_count,
             "marketScopes": market_scopes,
             "latestSessionAt": latest_session_at.isoformat() if latest_session_at else None,
             "latestAgeHours": latest_age_hours,
@@ -278,6 +293,7 @@ def _summary_projection(report: dict, path: Path) -> dict:
         "sessionsWithOrders": summary.get("sessionsWithOrders"),
         "requiredSessionsWithOrders": summary.get("requiredSessionsWithOrders"),
         "blockedOrderRate": summary.get("blockedOrderRate"),
+        "payloadReadySessions": summary.get("payloadReadySessions"),
         "validationStartAt": summary.get("validationStartAt"),
         "totalDiscoveredSessionCount": summary.get("totalDiscoveredSessionCount"),
         "excludedBeforeStartCount": summary.get("excludedBeforeStartCount"),
@@ -352,6 +368,13 @@ def _shadow_session_policy_ready(session: dict) -> bool:
     )
 
 
+def _shadow_session_payload_ready(session: dict) -> bool:
+    order_count = _int(session.get("intendedOrderCount"))
+    if order_count == 0:
+        return _shadow_session_no_money_clean(session)
+    return _shadow_session_no_money_clean(session) and bool(session.get("dryRunOrderPayloadReady", True))
+
+
 def _market_scope(session: dict) -> str:
     symbols = [str(symbol).upper() for symbol in session.get("symbols", []) if str(symbol)]
     if any(symbol.endswith(".KS") or symbol.endswith(".KQ") for symbol in symbols):
@@ -390,6 +413,9 @@ def _session_projection(session: dict) -> dict:
         "approvedCount": _int(session.get("approvedCount")),
         "blockedCount": _int(session.get("blockedCount")),
         "policyReady": _shadow_session_policy_ready(session),
+        "payloadReady": _shadow_session_payload_ready(session),
+        "fallbackUsed": bool(session.get("fallbackUsed")),
+        "excludedSymbols": session.get("excludedSymbols", []),
     }
 
 

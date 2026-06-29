@@ -15,5 +15,6 @@ reports/*.json
 reports/*.csv
 reports/*.html
 reports/*.log
+reports/
 paper_state.json
 .test-*/

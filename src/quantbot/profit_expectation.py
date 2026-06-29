@@ -70,6 +70,11 @@ def build_profit_expectation_gate(summary: dict) -> dict:
     forward_gate = (
         summary.get("forwardValidationGate", {}) if isinstance(summary.get("forwardValidationGate"), dict) else {}
     )
+    offline_hardening = (
+        summary.get("offlineHardeningGate", {})
+        if isinstance(summary.get("offlineHardeningGate"), dict)
+        else {}
+    )
     tests = summary.get("testSuite", {}) if isinstance(summary.get("testSuite"), dict) else {}
 
     replay_return = _float(replay_summary.get("paperProfitPct"))
@@ -82,6 +87,7 @@ def build_profit_expectation_gate(summary: dict) -> dict:
     replay_return_to_drawdown = _float(replay_summary.get("paperReturnToDrawdown"))
     shadow_orders = shadow.get("orders", []) if isinstance(shadow.get("orders"), list) else []
     shadow_order_count = _int(shadow.get("intendedOrderCount"))
+    shadow_payload_ready = shadow_order_count == 0 or bool(shadow.get("dryRunOrderPayloadReady", True))
     contract_remaining = _string_list(contract.get("remainingForLive"))
     manual_approval = bool(summary.get("manualSmallMoneyApproval"))
     post_live_probe = summary.get("postLiveProbe", {}) if isinstance(summary.get("postLiveProbe"), dict) else {}
@@ -179,6 +185,26 @@ def build_profit_expectation_gate(summary: dict) -> dict:
             ">=1 additional market, all validation>=95 and robust>=90",
         ),
         _check(
+            "offline_cost_and_market_hardening",
+            "Offline cost and market hardening",
+            bool(offline_hardening.get("offlineHardeningReady"))
+            and _int(offline_hardening.get("scenarioCount")) >= 3
+            and _int(offline_hardening.get("passedScenarioCount")) == _int(offline_hardening.get("scenarioCount"))
+            and {"us_stocks", "korea_stocks"}.issubset(set(_string_list(offline_hardening.get("marketsCovered"))))
+            and not _string_list(offline_hardening.get("blockers")),
+            "blocker",
+            "The strategy should survive worse cost assumptions and both US/Korean stock universes before live probing.",
+            {
+                "offlineHardeningReady": offline_hardening.get("offlineHardeningReady"),
+                "scenarioCount": offline_hardening.get("scenarioCount"),
+                "passedScenarioCount": offline_hardening.get("passedScenarioCount"),
+                "marketsCovered": offline_hardening.get("marketsCovered"),
+                "blockers": offline_hardening.get("blockers"),
+                "report": offline_hardening.get("report"),
+            },
+            ">=3 scenarios, all pass, US and Korea covered, no blockers",
+        ),
+        _check(
             "toss_read_only_market_and_account",
             "Toss read-only market/account",
             bool(toss.get("pricesOk"))
@@ -224,6 +250,20 @@ def build_profit_expectation_gate(summary: dict) -> dict:
                 "marketData": shadow.get("marketData"),
             },
             "present, realtime data, all current orders approved or no current orders",
+        ),
+        _check(
+            "shadow_dry_run_order_payload",
+            "Shadow dry-run order payload",
+            bool(shadow) and shadow_payload_ready,
+            "blocker",
+            "Approved shadow orders must map to no-network Toss dry-run order payloads before live probing.",
+            {
+                "intendedOrderCount": shadow_order_count,
+                "dryRunOrderPayloadReady": shadow.get("dryRunOrderPayloadReady"),
+                "dryRunOrderPayloadCount": shadow.get("dryRunOrderPayloadCount"),
+                "dryRunOrderPayloadBlockedCount": shadow.get("dryRunOrderPayloadBlockedCount"),
+            },
+            "dryRunOrderPayloadReady=true",
         ),
         _check(
             "additional_shadow_coverage",
@@ -369,12 +409,20 @@ def build_profit_expectation_gate(summary: dict) -> dict:
             },
             "robustBacktest": _robust_value(robust),
             "additionalBacktests": [_robust_value(item) for item in additional_robust],
+            "offlineHardening": {
+                "ready": offline_hardening.get("offlineHardeningReady"),
+                "scenarioCount": offline_hardening.get("scenarioCount"),
+                "passedScenarioCount": offline_hardening.get("passedScenarioCount"),
+                "marketsCovered": offline_hardening.get("marketsCovered"),
+            },
             "shadowExecution": {
                 "selectedSymbols": shadow.get("selectedSymbols"),
                 "intendedOrderCount": shadow_order_count,
                 "approvedCount": shadow.get("approvedCount"),
                 "blockedCount": shadow.get("blockedCount"),
                 "realtimeDataReady": shadow.get("realtimeDataReady"),
+                "dryRunOrderPayloadReady": shadow.get("dryRunOrderPayloadReady"),
+                "dryRunOrderPayloadCount": shadow.get("dryRunOrderPayloadCount"),
             },
             "tossNoMoneyApi": {
                 "pricesOk": toss.get("pricesOk"),
@@ -492,6 +540,7 @@ def _shadow_passes(report: dict) -> bool:
         and not bool(report.get("brokerCalled"))
         and order_count == len(orders)
         and (order_count == 0 or bool(report.get("allOrdersPolicyApproved")))
+        and (order_count == 0 or bool(report.get("dryRunOrderPayloadReady", True)))
     )
 
 
@@ -503,6 +552,8 @@ def _shadow_value(report: dict) -> dict:
         "intendedOrderCount": report.get("intendedOrderCount"),
         "approvedCount": report.get("approvedCount"),
         "blockedCount": report.get("blockedCount"),
+        "dryRunOrderPayloadReady": report.get("dryRunOrderPayloadReady"),
+        "dryRunOrderPayloadCount": report.get("dryRunOrderPayloadCount"),
         "orderApiCalled": report.get("orderApiCalled"),
         "brokerCalled": report.get("brokerCalled"),
     }
