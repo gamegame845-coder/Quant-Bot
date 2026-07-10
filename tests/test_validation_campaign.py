@@ -23,6 +23,39 @@ class ValidationCampaignTests(unittest.TestCase):
         self.assertEqual(report["nextActions"][0]["remainingSessions"], 18)
         self.assertEqual(report["nextActions"][0]["remainingOrderSessions"], 4)
 
+    def test_campaign_retains_legacy_sessions_and_requests_only_current_bridge(self):
+        forward = _forward_gate(blockers=[
+            "current_strategy_evidence",
+            "minimum_forward_sessions",
+            "protected_policy_pass_rate",
+            "dry_run_order_payload_coverage",
+            "stateful_lifecycle_evidence",
+        ])
+        forward["summary"].update({
+            "sessionCount": 15,
+            "totalIndependentSessionCount": 15,
+            "legacyInfrastructureSessionCount": 15,
+            "currentStrategySessionCount": 0,
+            "requiredCurrentStrategySessionCount": 5,
+            "remainingIndependentSessions": 5,
+            "sessionsWithOrders": 8,
+        })
+
+        report = build_validation_campaign_report(
+            summary={},
+            forward_gate=forward,
+            profit_gate=_profit_gate(),
+            preflight_gate=_preflight_gate(),
+        )
+
+        self.assertTrue(report["timeGated"])
+        self.assertEqual(report["blockers"]["forwardSafety"], [])
+        self.assertEqual(report["summary"]["totalIndependentSessionCount"], 15)
+        self.assertEqual(report["summary"]["legacyInfrastructureSessionCount"], 15)
+        self.assertEqual(report["nextActions"][0]["remainingSessions"], 5)
+        self.assertIn("retain 15 compatible sessions", report["automationDirective"])
+        self.assertIn("collect 5 additional", report["automationDirective"])
+
     def test_campaign_prioritizes_forward_safety_blockers(self):
         report = build_validation_campaign_report(
             summary={},
@@ -34,6 +67,32 @@ class ValidationCampaignTests(unittest.TestCase):
         self.assertFalse(report["timeGated"])
         self.assertEqual(report["nextActions"][0]["key"], "fix_forward_safety_blockers")
         self.assertIn("protected_policy_pass_rate", report["blockers"]["forwardSafety"])
+
+    def test_empty_current_version_sample_is_collection_work_not_safety_failure(self):
+        forward = _forward_gate(
+            blockers=[
+                "current_strategy_evidence",
+                "minimum_forward_sessions",
+                "minimum_order_observations",
+                "no_money_forward_integrity",
+                "realtime_market_data_coverage",
+                "protected_policy_pass_rate",
+                "dry_run_order_payload_coverage",
+            ]
+        )
+        forward["summary"]["sessionCount"] = 0
+        forward["summary"]["sessionsWithOrders"] = 0
+
+        report = build_validation_campaign_report(
+            summary={},
+            forward_gate=forward,
+            profit_gate=_profit_gate(),
+            preflight_gate=_preflight_gate(),
+        )
+
+        self.assertTrue(report["timeGated"])
+        self.assertEqual(report["blockers"]["forwardSafety"], [])
+        self.assertEqual(report["nextActions"][0]["key"], "collect_next_independent_shadow_session")
 
     def test_write_campaign_updates_summary(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -68,7 +127,12 @@ def _forward_gate(blockers=None):
         "blockers": blockers or ["minimum_forward_sessions", "minimum_order_observations"],
         "summary": {
             "sessionCount": 2,
+            "totalIndependentSessionCount": 2,
             "requiredSessionCount": 20,
+            "legacyInfrastructureSessionCount": 0,
+            "currentStrategySessionCount": 2,
+            "requiredCurrentStrategySessionCount": 5,
+            "remainingIndependentSessions": 18,
             "sessionsWithOrders": 1,
             "requiredSessionsWithOrders": 5,
             "blockedOrderRate": 0.0,

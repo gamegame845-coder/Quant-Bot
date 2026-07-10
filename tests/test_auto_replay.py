@@ -32,8 +32,10 @@ class AutoReplayTests(unittest.TestCase):
 
     def test_historical_replay_generates_no_money_report(self):
         state_path = Path("reports/test_auto_replay_state.json")
+        backup_path = state_path.with_name(f"{state_path.name}.bak")
         report_path = Path("reports/test_auto_replay_report.json")
         state_path.unlink(missing_ok=True)
+        backup_path.unlink(missing_ok=True)
         report_path.unlink(missing_ok=True)
         readiness_path = state_path.parent / "auto_readiness_latest.json"
         readiness_path.unlink(missing_ok=True)
@@ -64,6 +66,7 @@ class AutoReplayTests(unittest.TestCase):
 
         readiness_path.unlink(missing_ok=True)
         state_path.unlink(missing_ok=True)
+        backup_path.unlink(missing_ok=True)
         report_path.unlink(missing_ok=True)
 
 

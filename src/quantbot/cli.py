@@ -463,6 +463,13 @@ def _run_forward_validation_gate(args) -> None:
     if summary.get("validationStartAt"):
         print(f"Validation start: {summary['validationStartAt']}")
     print(f"Forward sessions: {summary['sessionCount']} / {summary['requiredSessionCount']}")
+    print(
+        "Retained/current bridge sessions: "
+        f"{summary.get('legacyInfrastructureSessionCount', 0)} retained + "
+        f"{summary.get('currentStrategySessionCount', 0)} / "
+        f"{summary.get('requiredCurrentStrategySessionCount', 0)} current"
+    )
+    print(f"Remaining independent sessions: {summary.get('remainingIndependentSessions', 0)}")
     print(f"Sessions with orders: {summary['sessionsWithOrders']} / {summary['requiredSessionsWithOrders']}")
     print(f"Blocked order rate: {float(summary['blockedOrderRate']):.2%}")
     print(f"Profit guaranteed: {report['profitGuaranteed']}")
@@ -489,6 +496,13 @@ def _run_validation_campaign(args) -> None:
     print(f"No-money validation ready: {report['noMoneyValidationReady']}")
     print(f"Time gated: {report['timeGated']}")
     print(f"Forward sessions: {summary['forwardSessionCount']} / {summary['requiredForwardSessionCount']}")
+    print(
+        "Retained/current bridge sessions: "
+        f"{summary.get('legacyInfrastructureSessionCount', 0)} retained + "
+        f"{summary.get('currentStrategySessionCount', 0)} / "
+        f"{summary.get('requiredCurrentStrategySessionCount', 0)} current"
+    )
+    print(f"Remaining independent sessions: {summary.get('remainingIndependentSessions', 0)}")
     print(f"Sessions with orders: {summary['sessionsWithOrders']} / {summary['requiredSessionsWithOrders']}")
     print(f"Live trading allowed: {report['liveTradingAllowed']}")
     print(report["automationDirective"])

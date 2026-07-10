@@ -21,6 +21,7 @@ from quantbot.execution.lifecycle import (
     LifecycleOrderStatus,
     OrderLifecycleSimulator,
     build_lifecycle_validation_report,
+    reconcile_positions,
 )
 from quantbot.execution.orderbook import (
     OrderBook,
@@ -67,6 +68,7 @@ __all__ = [
     "LifecycleOrderStatus",
     "OrderLifecycleSimulator",
     "build_lifecycle_validation_report",
+    "reconcile_positions",
     "ExecutionPolicy",
     "ExecutionPolicyConfig",
     "OrderRequest",

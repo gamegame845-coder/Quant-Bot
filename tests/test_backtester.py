@@ -78,6 +78,134 @@ class BacktesterTests(unittest.TestCase):
         self.assertTrue(all(trade.side == OrderSide.BUY for trade in result.trades))
         self.assertGreater(result.equity_curve[-1].positions.get("SPY", 0.0), 0.0)
 
+    def test_intrabar_stop_executes_near_stop_not_at_earlier_open(self):
+        start = datetime(2024, 1, 1, tzinfo=UTC)
+        bars = [
+            Bar(start, "SPY", 100, 101, 99, 100, 1_000),
+            Bar(start + timedelta(days=1), "SPY", 100, 102, 90, 92, 1_000),
+        ]
+        result = Backtester(
+            initial_capital=1_000,
+            slippage_bps=0,
+            risk_manager=RiskManager(
+                RiskConfig(
+                    max_position_weight=1.0,
+                    max_gross_exposure=1.0,
+                    min_cash_weight=0.0,
+                    max_daily_loss_pct=1.0,
+                    max_drawdown_pct=1.0,
+                    drawdown_throttle_start_pct=1.0,
+                    stop_loss_pct=0.05,
+                    take_profit_pct=0.0,
+                    target_portfolio_volatility=0.0,
+                )
+            ),
+        ).run(bars, _FixedSingleTargetStrategy())
+
+        exit_trade = next(trade for trade in result.trades if trade.side == OrderSide.SELL)
+        self.assertEqual(exit_trade.reason, "stop_loss_exit")
+        self.assertAlmostEqual(exit_trade.price, 95.0)
+
+    def test_gap_down_stop_executes_at_open_not_unreachable_stop_price(self):
+        start = datetime(2024, 1, 1, tzinfo=UTC)
+        bars = [
+            Bar(start, "SPY", 100, 101, 99, 100, 1_000),
+            Bar(start + timedelta(days=1), "SPY", 80, 84, 78, 82, 1_000),
+        ]
+        result = Backtester(
+            initial_capital=1_000,
+            slippage_bps=0,
+            risk_manager=RiskManager(
+                RiskConfig(
+                    max_position_weight=1.0,
+                    max_gross_exposure=1.0,
+                    min_cash_weight=0.0,
+                    max_daily_loss_pct=1.0,
+                    max_drawdown_pct=1.0,
+                    drawdown_throttle_start_pct=1.0,
+                    stop_loss_pct=0.05,
+                    take_profit_pct=0.0,
+                    target_portfolio_volatility=0.0,
+                )
+            ),
+        ).run(bars, _FixedSingleTargetStrategy())
+
+        exit_trade = next(trade for trade in result.trades if trade.side == OrderSide.SELL)
+        self.assertEqual(exit_trade.reason, "stop_loss_exit")
+        self.assertAlmostEqual(exit_trade.price, 80.0)
+
+    def test_gap_stop_does_not_buy_more_before_exit(self):
+        start = datetime(2024, 1, 1, tzinfo=UTC)
+        bars = [
+            Bar(start, "SPY", 100, 101, 99, 100, 1_000),
+            Bar(start + timedelta(days=1), "SPY", 80, 84, 78, 82, 1_000),
+        ]
+        result = Backtester(
+            initial_capital=1_000,
+            slippage_bps=0,
+            min_trade_pct=0,
+            risk_manager=RiskManager(
+                RiskConfig(
+                    max_position_weight=1.0,
+                    max_gross_exposure=1.0,
+                    min_cash_weight=0.0,
+                    max_daily_loss_pct=1.0,
+                    max_drawdown_pct=1.0,
+                    drawdown_throttle_start_pct=1.0,
+                    stop_loss_pct=0.05,
+                    take_profit_pct=0.0,
+                    target_portfolio_volatility=0.0,
+                )
+            ),
+        ).run(bars, _AlwaysTargetStrategy())
+
+        day_two_trades = [trade for trade in result.trades if trade.timestamp == start + timedelta(days=1)]
+        self.assertEqual(len(day_two_trades), 1)
+        self.assertEqual(day_two_trades[0].side, OrderSide.SELL)
+        self.assertEqual(day_two_trades[0].reason, "stop_loss_exit")
+
+    def test_reusing_backtester_does_not_reuse_prior_risk_state(self):
+        start = datetime(2024, 1, 1, tzinfo=UTC)
+        bars = [
+            Bar(start, "SPY", 100, 101, 99, 100, 1_000),
+            Bar(start + timedelta(days=1), "SPY", 100, 101, 99, 100, 1_000),
+        ]
+        backtester = Backtester(initial_capital=1_000, slippage_bps=0)
+
+        first = backtester.run(bars, _FixedSingleTargetStrategy())
+        second = backtester.run(bars, _FixedSingleTargetStrategy())
+
+        self.assertEqual(first.final_equity, second.final_equity)
+        self.assertEqual(len(first.trades), len(second.trades))
+
+    def test_same_bar_stop_and_target_uses_conservative_stop_first(self):
+        start = datetime(2024, 1, 1, tzinfo=UTC)
+        bars = [
+            Bar(start, "SPY", 100, 101, 99, 100, 1_000),
+            Bar(start + timedelta(days=1), "SPY", 100, 110, 90, 105, 1_000),
+        ]
+        result = Backtester(
+            initial_capital=1_000,
+            slippage_bps=0,
+            risk_manager=RiskManager(
+                RiskConfig(
+                    max_position_weight=1.0,
+                    max_gross_exposure=1.0,
+                    min_cash_weight=0.0,
+                    max_daily_loss_pct=1.0,
+                    max_drawdown_pct=1.0,
+                    drawdown_throttle_start_pct=1.0,
+                    stop_loss_pct=0.05,
+                    take_profit_pct=0.05,
+                    target_portfolio_volatility=0.0,
+                )
+            ),
+        ).run(bars, _FixedSingleTargetStrategy())
+
+        exit_trade = next(trade for trade in result.trades if trade.side == OrderSide.SELL)
+        self.assertEqual(exit_trade.reason, "stop_loss_exit")
+        self.assertAlmostEqual(exit_trade.price, 95.0)
+
 class _FixedTargetStrategy(Strategy):
     name = "fixed_target"
     required_bars = 1
@@ -93,6 +221,14 @@ class _FixedSingleTargetStrategy(Strategy):
     def generate_targets(self, context: StrategyContext):
         if context.positions:
             return {}
+        return {"SPY": 0.8}
+
+
+class _AlwaysTargetStrategy(Strategy):
+    name = "always_target"
+    required_bars = 1
+
+    def generate_targets(self, context: StrategyContext):
         return {"SPY": 0.8}
 
 

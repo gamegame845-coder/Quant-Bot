@@ -6,6 +6,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from quantbot.storage import atomic_write_json
+
 
 ACTIVATION_BLOCKERS = {"broker_contract", "order_mapping_reviewed"}
 
@@ -46,18 +48,37 @@ def build_preflight_gate(summary: dict) -> dict:
     lifecycle_present = bool(lifecycle)
     shadow_orders = shadow.get("orders", []) if isinstance(shadow.get("orders", []), list) else []
     shadow_order_count = int(shadow.get("intendedOrderCount", 0) or 0)
+    shadow_approved_count = int(shadow.get("approvedCount", 0) or 0)
+    shadow_blocked_count = int(shadow.get("blockedCount", 0) or 0)
+    shadow_approved_rows = sum(1 for order in shadow_orders if bool(order.get("policyApproved")))
     shadow_reviewed = (
         not shadow_present
         or (
             not bool(shadow.get("orderApiCalled"))
             and not bool(shadow.get("brokerCalled"))
             and shadow_order_count == len(shadow_orders)
+            and shadow_approved_count == shadow_approved_rows
+            and shadow_blocked_count == shadow_order_count - shadow_approved_rows
         )
     )
     shadow_payload_ready = (
         not shadow_present
         or shadow_order_count == 0
-        or bool(shadow.get("dryRunOrderPayloadReady", True))
+        or (
+            bool(shadow.get("dryRunOrderPayloadReady"))
+            and int(shadow.get("dryRunOrderPayloadCount", 0) or 0) == shadow_approved_count
+            and int(shadow.get("dryRunOrderPayloadBlockedCount", 0) or 0) == 0
+            and all(
+                not bool(order.get("policyApproved"))
+                or (
+                    str(order.get("clientOrderId", "")).strip()
+                    and order.get("dryRunOrderPayload", {}).get("ready")
+                    and order.get("dryRunOrderPayload", {}).get("payload", {}).get("clientOrderId")
+                    == order.get("clientOrderId")
+                )
+                for order in shadow_orders
+            )
+        )
     )
 
     checks = [
@@ -274,7 +295,7 @@ def write_preflight_gate(summary_path: str | Path, output_path: str | Path) -> d
     report = build_preflight_gate(read_summary(summary_path))
     path = Path(output_path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    atomic_write_json(path, report, keep_backup=False)
     return report
 
 

@@ -5,13 +5,32 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from quantbot.storage import atomic_write_json, exclusive_state_lock
 
-TIME_GATED_FORWARD_BLOCKERS = {"minimum_forward_sessions", "minimum_order_observations"}
+
+TIME_GATED_FORWARD_BLOCKERS = {
+    "current_strategy_evidence",
+    "minimum_forward_sessions",
+    "minimum_order_observations",
+    "stateful_lifecycle_evidence",
+}
 SAFETY_FORWARD_BLOCKERS = {
     "profit_expectation_gate_clear",
     "no_money_forward_integrity",
     "realtime_market_data_coverage",
     "protected_policy_pass_rate",
+    "dry_run_order_payload_coverage",
+}
+EMPTY_SESSION_PLACEHOLDER_BLOCKERS = {
+    "no_money_forward_integrity",
+    "realtime_market_data_coverage",
+    "protected_policy_pass_rate",
+    "dry_run_order_payload_coverage",
+    "stateful_lifecycle_evidence",
+}
+CURRENT_STRATEGY_PLACEHOLDER_BLOCKERS = {
+    "protected_policy_pass_rate",
+    "dry_run_order_payload_coverage",
 }
 
 
@@ -27,8 +46,21 @@ def build_validation_campaign_report(
     profit_blockers = _string_list(profit_gate.get("blockers"))
     live_probe_blockers = _string_list(profit_gate.get("liveProbeBlockers"))
     preflight_blockers = _string_list(preflight_gate.get("blockers"))
+    session_count = _int(forward_summary.get("sessionCount"))
+    current_strategy_session_count = _int(forward_summary.get("currentStrategySessionCount"))
     safety_blockers = sorted(set(forward_blockers) & SAFETY_FORWARD_BLOCKERS)
-    time_gated_forward = bool(forward_blockers) and set(forward_blockers).issubset(TIME_GATED_FORWARD_BLOCKERS)
+    effective_forward_blockers = set(forward_blockers)
+    if session_count == 0:
+        safety_blockers = [blocker for blocker in safety_blockers if blocker == "profit_expectation_gate_clear"]
+        effective_forward_blockers -= EMPTY_SESSION_PLACEHOLDER_BLOCKERS
+    elif current_strategy_session_count == 0:
+        safety_blockers = [
+            blocker for blocker in safety_blockers if blocker not in CURRENT_STRATEGY_PLACEHOLDER_BLOCKERS
+        ]
+        effective_forward_blockers -= CURRENT_STRATEGY_PLACEHOLDER_BLOCKERS
+    time_gated_forward = bool(effective_forward_blockers) and effective_forward_blockers.issubset(
+        TIME_GATED_FORWARD_BLOCKERS
+    )
     no_money_ready = (
         bool(profit_gate.get("profitExpectationReady"))
         and bool(preflight_gate.get("paperShadowReady"))
@@ -56,9 +88,17 @@ def build_validation_campaign_report(
             "paperShadowReady": preflight_gate.get("paperShadowReady"),
             "forwardValidationReady": forward_gate.get("forwardValidationReady"),
             "forwardSessionCount": forward_summary.get("sessionCount"),
+            "totalIndependentSessionCount": forward_summary.get("totalIndependentSessionCount"),
             "requiredForwardSessionCount": forward_summary.get("requiredSessionCount"),
+            "legacyInfrastructureSessionCount": forward_summary.get("legacyInfrastructureSessionCount"),
+            "currentStrategySessionCount": forward_summary.get("currentStrategySessionCount"),
+            "requiredCurrentStrategySessionCount": forward_summary.get("requiredCurrentStrategySessionCount"),
+            "remainingIndependentSessions": forward_summary.get("remainingIndependentSessions"),
             "sessionsWithOrders": forward_summary.get("sessionsWithOrders"),
             "requiredSessionsWithOrders": forward_summary.get("requiredSessionsWithOrders"),
+            "payloadReadySessions": forward_summary.get("payloadReadySessions"),
+            "statefulLifecycleSessions": forward_summary.get("statefulLifecycleSessions"),
+            "requiredStatefulLifecycleSessions": forward_summary.get("requiredStatefulLifecycleSessions"),
             "blockedOrderRate": forward_summary.get("blockedOrderRate"),
             "validationStartAt": forward_summary.get("validationStartAt"),
             "collapsedDuplicateSessionCount": forward_summary.get("collapsedDuplicateSessionCount"),
@@ -97,18 +137,20 @@ def write_validation_campaign_report(
     )
     out = Path(output_path)
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    atomic_write_json(out, report, keep_backup=False)
     if update_summary:
-        summary["validationCampaign"] = {
-            "report": str(out).replace("\\", "/"),
-            "generatedAt": report["generatedAt"],
-            "continueAutomatically": report["continueAutomatically"],
-            "noMoneyValidationReady": report["noMoneyValidationReady"],
-            "timeGated": report["timeGated"],
-            "nextActions": report["nextActions"],
-        }
-        summary["interpretation"] = report["automationDirective"]
-        summary_file.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
+        with exclusive_state_lock(summary_file):
+            latest_summary = _read_json(summary_file)
+            latest_summary["validationCampaign"] = {
+                "report": str(out).replace("\\", "/"),
+                "generatedAt": report["generatedAt"],
+                "continueAutomatically": report["continueAutomatically"],
+                "noMoneyValidationReady": report["noMoneyValidationReady"],
+                "timeGated": report["timeGated"],
+                "nextActions": report["nextActions"],
+            }
+            latest_summary["interpretation"] = report["automationDirective"]
+            atomic_write_json(summary_file, latest_summary)
     return report
 
 
@@ -139,14 +181,15 @@ def _next_actions(
                 "priority": 1,
                 "timeGated": True,
                 "description": "Run one Toss read-only shadow execution in the next independent market-local session.",
-                "remainingSessions": _remaining(
-                    forward_summary.get("requiredSessionCount"),
-                    forward_summary.get("sessionCount"),
-                ),
+                "remainingSessions": _remaining_sessions(forward_summary),
                 "remainingOrderSessions": _remaining(
                     forward_summary.get("requiredSessionsWithOrders"),
                     forward_summary.get("sessionsWithOrders"),
                 ),
+                "retainedSessionCount": forward_summary.get("totalIndependentSessionCount"),
+                "legacyInfrastructureSessionCount": forward_summary.get("legacyInfrastructureSessionCount"),
+                "currentStrategySessionCount": forward_summary.get("currentStrategySessionCount"),
+                "requiredCurrentStrategySessionCount": forward_summary.get("requiredCurrentStrategySessionCount"),
                 "validationStartAt": forward_summary.get("validationStartAt"),
             }
         )
@@ -189,7 +232,8 @@ def _automation_directive(time_gated_forward: bool, safety_blockers: list[str], 
         primary = actions[0]
         return (
             "Continue automatically at the next independent market session: "
-            f"{primary.get('remainingSessions')} clean sessions and "
+            f"retain {primary.get('retainedSessionCount')} compatible sessions; "
+            f"collect {primary.get('remainingSessions')} additional current-strategy bridge sessions and "
             f"{primary.get('remainingOrderSessions')} order-observation sessions remain."
         )
     return "Continue by running the next no-money validation action; live trading remains disabled."
@@ -208,5 +252,22 @@ def _string_list(value: Any) -> list[str]:
 def _remaining(required: Any, current: Any) -> int:
     try:
         return max(0, int(required) - int(current))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _remaining_sessions(forward_summary: dict) -> int:
+    explicit = forward_summary.get("remainingIndependentSessions")
+    if explicit is not None:
+        return _int(explicit)
+    return _remaining(
+        forward_summary.get("requiredSessionCount"),
+        forward_summary.get("sessionCount"),
+    )
+
+
+def _int(value: Any) -> int:
+    try:
+        return int(value)
     except (TypeError, ValueError):
         return 0

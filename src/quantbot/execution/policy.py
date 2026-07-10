@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from datetime import UTC, datetime, time
 from enum import StrEnum
 from zoneinfo import ZoneInfo
 
-from quantbot.execution.orderbook import OrderBook, limit_price_from_book
+from quantbot.execution.orderbook import OrderBook, book_is_tradeable, limit_price_from_book
 from quantbot.models import OrderSide
 
 
@@ -26,6 +27,45 @@ class ExecutionPolicyConfig:
     exit_urgency: float = 0.70
     allow_market_orders: bool = False
     block_outside_regular_hours: bool = True
+
+    def __post_init__(self) -> None:
+        percentages = {
+            "max_spread_pct": self.max_spread_pct,
+            "max_entry_price_deviation_pct": self.max_entry_price_deviation_pct,
+            "max_exit_price_deviation_pct": self.max_exit_price_deviation_pct,
+            "max_intraday_move_pct": self.max_intraday_move_pct,
+        }
+        for name, value in percentages.items():
+            try:
+                normalized = float(value)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"{name} must be numeric") from exc
+            if not math.isfinite(normalized) or not 0 <= normalized <= 1:
+                raise ValueError(f"{name} must be finite and between 0 and 1")
+            object.__setattr__(self, name, normalized)
+        for name, value in {"entry_urgency": self.entry_urgency, "exit_urgency": self.exit_urgency}.items():
+            try:
+                normalized = float(value)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"{name} must be numeric") from exc
+            if not math.isfinite(normalized) or not 0 <= normalized <= 1:
+                raise ValueError(f"{name} must be finite and between 0 and 1")
+            object.__setattr__(self, name, normalized)
+        if (
+            isinstance(self.max_price_age_seconds, bool)
+            or not isinstance(self.max_price_age_seconds, int)
+            or self.max_price_age_seconds < 0
+        ):
+            raise ValueError("max_price_age_seconds must be a non-negative integer")
+        try:
+            news_score = float(self.min_entry_news_score)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("min_entry_news_score must be numeric") from exc
+        if not math.isfinite(news_score) or not 0 <= news_score <= 100:
+            raise ValueError("min_entry_news_score must be finite and between 0 and 100")
+        object.__setattr__(self, "min_entry_news_score", news_score)
+        if not isinstance(self.allow_market_orders, bool) or not isinstance(self.block_outside_regular_hours, bool):
+            raise ValueError("execution policy flags must be booleans")
 
 
 @dataclass(frozen=True)
@@ -59,9 +99,9 @@ class ExecutionPolicy:
         self.config = config or ExecutionPolicyConfig()
 
     def review(self, request: OrderRequest) -> OrderReview:
-        if request.quantity <= 0:
+        if not math.isfinite(request.quantity) or request.quantity <= 0:
             return self._block(request, "quantity must be positive")
-        if request.reference_price <= 0:
+        if not math.isfinite(request.reference_price) or request.reference_price <= 0:
             return self._block(request, "reference price must be positive")
         if not is_stock_symbol(request.symbol):
             return self._block(request, "only US/Korea stocks and ETFs are allowed")
@@ -72,11 +112,23 @@ class ExecutionPolicy:
 
         if request.price_updated_at is not None:
             price_age = (now - _ensure_aware(request.price_updated_at)).total_seconds()
+            if price_age < -5:
+                return self._block(request, "price timestamp is in the future")
             if price_age > self.config.max_price_age_seconds:
                 return self._block(request, "price is stale")
 
-        if request.order_book is not None and request.order_book.spread_pct > self.config.max_spread_pct:
-            return self._block(request, "spread is too wide")
+        if request.order_book is not None and not book_is_tradeable(
+            request.order_book,
+            max_spread_pct=self.config.max_spread_pct,
+        ):
+            return self._block(request, "order book is empty, crossed, or spread is too wide")
+
+        if request.news_score is not None and not math.isfinite(request.news_score):
+            return self._block(request, "news score is invalid")
+        if request.previous_close is not None and (
+            not math.isfinite(request.previous_close) or request.previous_close <= 0
+        ):
+            return self._block(request, "previous close is invalid")
 
         if self._is_entry(request):
             if request.news_score is not None and request.news_score < self.config.min_entry_news_score:
@@ -86,6 +138,8 @@ class ExecutionPolicy:
 
         style = OrderStyle.PROTECTED_LIMIT
         limit_price = self._protected_limit_price(request)
+        if not math.isfinite(limit_price) or limit_price <= 0:
+            return self._block(request, "protected limit price is invalid")
         return OrderReview(
             approved=True,
             symbol=request.symbol,

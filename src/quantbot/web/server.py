@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import importlib.util
+import ipaddress
 import json
 import mimetypes
 import threading
@@ -14,7 +15,7 @@ from urllib.parse import parse_qs, urlparse
 
 from quantbot.auto_trader import AutoTradeConfig, PaperAutoTrader, asset_image_path
 from quantbot.backtester import Backtester, BacktestResult
-from quantbot.config import BacktestConfig, load_backtest_config
+from quantbot.config import BacktestConfig, load_backtest_config, parse_bool
 from quantbot.data import (
     AutoRouteDataSource,
     CcxtOhlcvSource,
@@ -35,6 +36,11 @@ from quantbot.validation import build_validation_report
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 AUTO_SESSIONS: dict[str, PaperAutoTrader] = {}
 AUTO_SESSIONS_LOCK = threading.RLock()
+MAX_JSON_BODY_BYTES = 1_000_000
+
+
+class RequestBodyTooLargeError(ValueError):
+    pass
 
 
 def main() -> None:
@@ -47,6 +53,11 @@ def main() -> None:
 
 
 def run_server(host: str = "127.0.0.1", port: int = 8765, project_root: Path | None = None) -> None:
+    if not is_loopback_host(host):
+        raise RuntimeError(
+            "The dashboard is loopback-only because it exposes state-changing paper automation APIs. "
+            "Use 127.0.0.1, localhost, or ::1."
+        )
     root = (project_root or Path.cwd()).resolve()
     load_environment(root)
     handler = create_handler(root)
@@ -81,6 +92,7 @@ def create_handler(project_root: Path):
         def do_POST(self) -> None:
             try:
                 parsed = urlparse(self.path)
+                validate_browser_origin(self.headers.get("Origin"))
                 payload = self._read_json()
                 if parsed.path == "/api/backtest":
                     self._send_json(run_dashboard_backtest(payload, project_root))
@@ -121,8 +133,13 @@ def create_handler(project_root: Path):
             length = int(self.headers.get("Content-Length", "0"))
             if length <= 0:
                 return {}
+            if length > MAX_JSON_BODY_BYTES:
+                raise RequestBodyTooLargeError(f"JSON request exceeds {MAX_JSON_BODY_BYTES} bytes")
             raw = self.rfile.read(length)
-            return json.loads(raw.decode("utf-8"))
+            payload = json.loads(raw.decode("utf-8"))
+            if not isinstance(payload, dict):
+                raise ValueError("JSON request root must be an object")
+            return payload
 
         def _send_json(self, payload: dict, status: HTTPStatus = HTTPStatus.OK) -> None:
             data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -133,12 +150,20 @@ def create_handler(project_root: Path):
             self.wfile.write(data)
 
         def _send_error(self, exc: Exception) -> None:
+            if isinstance(exc, RequestBodyTooLargeError):
+                status = HTTPStatus.REQUEST_ENTITY_TOO_LARGE
+            elif isinstance(exc, PermissionError):
+                status = HTTPStatus.FORBIDDEN
+            elif isinstance(exc, (ValueError, json.JSONDecodeError)):
+                status = HTTPStatus.BAD_REQUEST
+            else:
+                status = HTTPStatus.INTERNAL_SERVER_ERROR
             self._send_json(
                 {
                     "error": type(exc).__name__,
                     "message": str(exc),
                 },
-                status=HTTPStatus.INTERNAL_SERVER_ERROR,
+                status=status,
             )
 
         def _serve_static(self, raw_path: str) -> None:
@@ -157,6 +182,24 @@ def create_handler(project_root: Path):
             self.wfile.write(data)
 
     return QuantbotHandler
+
+
+def is_loopback_host(host: str) -> bool:
+    normalized = host.strip().lower()
+    if normalized == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(normalized).is_loopback
+    except ValueError:
+        return False
+
+
+def validate_browser_origin(origin: str | None) -> None:
+    if not origin:
+        return
+    hostname = urlparse(origin).hostname or ""
+    if not is_loopback_host(hostname):
+        raise PermissionError("Dashboard state-changing requests require a loopback browser origin")
 
 
 def static_content_type(path: Path) -> str:
@@ -1135,6 +1178,8 @@ def payload_to_config(payload: dict, project_root: Path) -> BacktestConfig:
         path = (project_root / str(payload["configPath"])).resolve()
         if not is_relative_to(path, project_root.resolve()):
             raise ValueError("설정 파일 위치가 프로젝트 밖입니다")
+        if path.suffix.lower() != ".toml" or not path.is_file():
+            raise ValueError("Dashboard configPath must reference an existing project-local TOML file")
         return load_backtest_config(path)
 
     risk_payload = payload.get("risk", {})
@@ -1147,13 +1192,23 @@ def payload_to_config(payload: dict, project_root: Path) -> BacktestConfig:
         max_drawdown_pct=float(risk_payload.get("max_drawdown_pct", risk_default.max_drawdown_pct)),
         stop_loss_pct=float(risk_payload.get("stop_loss_pct", risk_default.stop_loss_pct)),
         take_profit_pct=float(risk_payload.get("take_profit_pct", risk_default.take_profit_pct)),
-        allow_short=bool(risk_payload.get("allow_short", risk_default.allow_short)),
+        allow_short=parse_bool(risk_payload.get("allow_short", risk_default.allow_short)),
         live_trading_enabled=False,
         high_volatility_scale=float(risk_payload.get("high_volatility_scale", risk_default.high_volatility_scale)),
         drawdown_throttle_start_pct=float(
             risk_payload.get("drawdown_throttle_start_pct", risk_default.drawdown_throttle_start_pct)
         ),
         drawdown_throttle_floor=float(risk_payload.get("drawdown_throttle_floor", risk_default.drawdown_throttle_floor)),
+        target_portfolio_volatility=float(
+            risk_payload.get("target_portfolio_volatility", risk_default.target_portfolio_volatility)
+        ),
+        correlation_threshold=float(
+            risk_payload.get("correlation_threshold", risk_default.correlation_threshold)
+        ),
+        max_correlated_exposure=float(
+            risk_payload.get("max_correlated_exposure", risk_default.max_correlated_exposure)
+        ),
+        risk_lookback=int(risk_payload.get("risk_lookback", risk_default.risk_lookback)),
     )
     return BacktestConfig(
         source=str(payload.get("source", "synthetic")),

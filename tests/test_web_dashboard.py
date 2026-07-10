@@ -12,15 +12,40 @@ from quantbot.web.server import (
     build_data_source,
     build_goal_plan,
     list_reports,
+    payload_to_config,
+    is_loopback_host,
     run_market_trend,
+    run_server,
     run_dashboard_backtest,
     run_dashboard_compare,
     run_dashboard_paper_plan,
     trim_bars_to_recent_rows,
+    validate_browser_origin,
 )
 
 
 class WebDashboardTests(unittest.TestCase):
+    def test_dashboard_boolean_risk_values_are_parsed_strictly(self):
+        config = payload_to_config(
+            {
+                "source": "synthetic",
+                "symbols": ["SPY"],
+                "risk": {"allow_short": "false"},
+            },
+            Path.cwd(),
+        )
+        self.assertFalse(config.risk.allow_short)
+
+    def test_dashboard_network_boundary_defaults_to_loopback(self):
+        self.assertTrue(is_loopback_host("127.0.0.1"))
+        self.assertTrue(is_loopback_host("::1"))
+        self.assertFalse(is_loopback_host("0.0.0.0"))
+        with self.assertRaisesRegex(RuntimeError, "loopback-only"):
+            run_server(host="0.0.0.0")
+        validate_browser_origin("http://127.0.0.1:8765")
+        with self.assertRaises(PermissionError):
+            validate_browser_origin("https://example.com")
+
     def test_bootstrap_payload_contains_controls(self):
         payload = build_bootstrap_payload(Path.cwd())
         names = {item["name"] for item in payload["strategies"]}

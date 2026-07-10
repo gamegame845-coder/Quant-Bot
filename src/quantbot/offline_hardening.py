@@ -9,6 +9,7 @@ from typing import Any
 from quantbot.auto_replay import replay_report_summary, run_historical_auto_replay
 from quantbot.auto_trader import AutoTradeConfig
 from quantbot.data import YahooFinanceSource, clean_bars
+from quantbot.storage import atomic_write_json, exclusive_state_lock
 
 
 DEFAULT_US_SYMBOLS = ["QQQ", "XLK", "SMH", "AAPL", "MSFT", "NVDA", "AMZN", "GOOGL", "META", "AVGO"]
@@ -115,14 +116,15 @@ def run_offline_hardening_gate(
     report = build_offline_hardening_gate(replay_reports)
     out = Path(output_path)
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    atomic_write_json(out, report, keep_backup=False)
 
     if summary_path and update_summary:
         summary_file = Path(summary_path)
-        summary = json.loads(summary_file.read_text(encoding="utf-8-sig"))
-        summary["offlineHardeningGate"] = _summary_projection(report, out)
-        summary["interpretation"] = report["verdict"]
-        summary_file.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
+        with exclusive_state_lock(summary_file):
+            summary = json.loads(summary_file.read_text(encoding="utf-8-sig"))
+            summary["offlineHardeningGate"] = _summary_projection(report, out)
+            summary["interpretation"] = report["verdict"]
+            atomic_write_json(summary_file, summary)
 
     return report
 
@@ -189,7 +191,7 @@ def _run_scenario(scenario: OfflineHardeningScenario, report_root: Path) -> dict
     )
     payload["offlineScenario"] = asdict(scenario)
     payload["reportPath"] = str(report_path).replace("\\", "/")
-    report_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    atomic_write_json(report_path, payload, keep_backup=False)
     return payload
 
 

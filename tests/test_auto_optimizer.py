@@ -1,6 +1,6 @@
 import unittest
 
-from quantbot.auto_optimizer import score_replay_report
+from quantbot.auto_optimizer import replay_stability_metrics, score_replay_report
 
 
 class AutoOptimizerTests(unittest.TestCase):
@@ -29,6 +29,21 @@ class AutoOptimizerTests(unittest.TestCase):
         }
 
         self.assertGreater(score_replay_report(strong), score_replay_report(weak))
+
+    def test_replay_stability_reports_weak_contiguous_segment(self):
+        report = {
+            "cycleEquity": [
+                {"equity": value}
+                for value in [100, 105, 110, 108, 112, 100, 90, 92, 95]
+            ]
+        }
+
+        stability = replay_stability_metrics(report, segments=2)
+
+        self.assertEqual(stability["segmentCount"], 2)
+        self.assertEqual(stability["positiveSegmentRate"], 0.5)
+        self.assertLess(stability["worstSegmentReturn"], 0.0)
+        self.assertGreater(stability["maxSegmentDrawdown"], 0.0)
 
 
 if __name__ == "__main__":

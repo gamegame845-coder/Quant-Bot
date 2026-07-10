@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import urllib.error
 import urllib.request
@@ -12,6 +13,7 @@ from typing import Protocol
 
 from quantbot.models import OrderSide, Trade
 from quantbot.risk import RiskManager
+from quantbot.storage import atomic_write_json, exclusive_state_lock, read_json_object
 
 
 class Broker(Protocol):
@@ -26,8 +28,12 @@ class PaperBroker:
     fee_bps: float = 10.0
 
     def place_market_order(self, symbol: str, side: OrderSide, quantity: float, reason: str = "") -> Trade:
-        if quantity <= 0:
+        if not math.isfinite(quantity) or quantity <= 0:
             raise ValueError("quantity must be positive")
+        if not math.isfinite(self.fill_price) or self.fill_price <= 0:
+            raise ValueError("fill_price must be finite and positive")
+        if not math.isfinite(self.fee_bps) or self.fee_bps < 0:
+            raise ValueError("fee_bps must be finite and non-negative")
         timestamp = datetime.now(tz=UTC)
         fee = quantity * self.fill_price * self.fee_bps / 10_000.0
         trade = Trade(
@@ -51,7 +57,7 @@ class PaperBroker:
         limit_price: float,
         reason: str = "",
     ) -> Trade:
-        if limit_price <= 0:
+        if not math.isfinite(limit_price) or limit_price <= 0:
             raise ValueError("limit_price must be positive")
         previous_fill = self.fill_price
         self.fill_price = limit_price
@@ -62,15 +68,16 @@ class PaperBroker:
 
     def _append_trade(self, trade: Trade) -> None:
         path = Path(self.state_path)
-        if path.exists():
-            payload = json.loads(path.read_text(encoding="utf-8"))
-        else:
-            payload = {"trades": []}
-        row = asdict(trade)
-        row["timestamp"] = trade.timestamp.isoformat()
-        row["side"] = trade.side.value
-        payload["trades"].append(row)
-        path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        with exclusive_state_lock(path):
+            payload = read_json_object(path) if path.exists() else {"trades": []}
+            trades = payload.get("trades")
+            if not isinstance(trades, list):
+                raise ValueError("paper broker state trades must be a list")
+            row = asdict(trade)
+            row["timestamp"] = trade.timestamp.isoformat()
+            row["side"] = trade.side.value
+            trades.append(row)
+            atomic_write_json(path, payload)
 
 
 @dataclass
@@ -81,6 +88,8 @@ class CcxtBroker:
     dry_run: bool = True
 
     def place_market_order(self, symbol: str, side: OrderSide, quantity: float, reason: str = "") -> Trade:
+        if not math.isfinite(quantity) or quantity <= 0:
+            raise ValueError("quantity must be finite and positive")
         if self.dry_run:
             return Trade(
                 timestamp=datetime.now(tz=UTC),
@@ -114,6 +123,8 @@ class CcxtBroker:
         order = exchange.create_market_order(symbol, side.value, quantity)
         price = float(order.get("average") or order.get("price") or 0.0)
         fee = float((order.get("fee") or {}).get("cost") or 0.0)
+        if not math.isfinite(price) or price <= 0 or not math.isfinite(fee) or fee < 0:
+            raise RuntimeError("CCXT returned an invalid fill price or fee; manual reconciliation is required.")
         return Trade(
             timestamp=datetime.now(tz=UTC),
             symbol=symbol,
@@ -131,6 +142,8 @@ class InteractiveBrokersScaffold:
     risk_manager: RiskManager
 
     def place_market_order(self, symbol: str, side: OrderSide, quantity: float, reason: str = "") -> Trade:
+        if not math.isfinite(quantity) or quantity <= 0:
+            raise ValueError("quantity must be finite and positive")
         self.risk_manager.enforce_live_permission()
         raise NotImplementedError(
             "Interactive Brokers execution is intentionally a scaffold. Add ib_insync, "
@@ -228,17 +241,24 @@ class TossSecuritiesScaffold:
     def cancel_order_payload(self) -> dict:
         return {}
 
-    def place_market_order(self, symbol: str, side: OrderSide, quantity: float, reason: str = "") -> Trade:
-        if quantity <= 0:
-            raise ValueError("quantity must be positive")
+    def place_market_order(
+        self,
+        symbol: str,
+        side: OrderSide,
+        quantity: float,
+        reason: str = "",
+        *,
+        client_order_id: str | None = None,
+    ) -> Trade:
         if "/" in symbol or symbol.upper().endswith("USDT"):
             raise ValueError("Toss Securities mode supports US/Korea stocks and ETFs only, not crypto spot pairs.")
+        validated_quantity = float(self._whole_share_quantity(quantity))
         if self.dry_run:
             return Trade(
                 timestamp=datetime.now(tz=UTC),
                 symbol=symbol,
                 side=side,
-                quantity=quantity,
+                quantity=validated_quantity,
                 price=0.0,
                 fee=0.0,
                 slippage=0.0,
@@ -253,6 +273,9 @@ class TossSecuritiesScaffold:
                 "TOSS_SECURITIES_ACCESS_TOKEN, and TOSS_SECURITIES_ACCOUNT_ID after confirming "
                 "the official Toss Securities API contract."
             )
+        if not client_order_id:
+            raise RuntimeError("Live Toss orders require a stable client_order_id for idempotent recovery.")
+        self._client_order_id(client_order_id)
         raise NotImplementedError(
             "Toss Securities order mapping is intentionally not hard-coded yet. "
             "Once official endpoint, authentication, symbol, and order schemas are confirmed, "
@@ -266,8 +289,16 @@ class TossSecuritiesScaffold:
         quantity: float,
         limit_price: float,
         reason: str = "",
+        *,
+        client_order_id: str | None = None,
     ) -> Trade:
-        payload = self.limit_order_payload(symbol, side, quantity=quantity, limit_price=limit_price)
+        payload = self.limit_order_payload(
+            symbol,
+            side,
+            quantity=quantity,
+            limit_price=limit_price,
+            client_order_id=client_order_id,
+        )
         if self.dry_run:
             return Trade(
                 timestamp=datetime.now(tz=UTC),
@@ -288,6 +319,9 @@ class TossSecuritiesScaffold:
                 "TOSS_SECURITIES_ACCESS_TOKEN, and TOSS_SECURITIES_ACCOUNT_ID after confirming "
                 "the official Toss Securities API contract."
             )
+        if not client_order_id:
+            raise RuntimeError("Live Toss orders require a stable client_order_id for idempotent recovery.")
+        self._client_order_id(client_order_id)
         raise NotImplementedError(
             "Toss Securities protected limit execution is intentionally blocked until "
             "order mapping is reviewed with a paper/live-safe account."
@@ -340,7 +374,7 @@ class TossSecuritiesScaffold:
             decimal = Decimal(str(value))
         except (InvalidOperation, ValueError) as exc:
             raise ValueError(f"{field} must be numeric.") from exc
-        if decimal <= 0:
+        if not decimal.is_finite() or decimal <= 0:
             raise ValueError(f"{field} must be positive.")
         return decimal
 

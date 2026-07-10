@@ -6,6 +6,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from quantbot.storage import atomic_write_json, exclusive_state_lock
+
 
 ORDER_CONTRACT_KEYS = [
     "orderCreatePathPresent",
@@ -20,6 +22,9 @@ ORDER_CONTRACT_KEYS = [
     "modifyPayloadMatchesRequired",
     "modifyPayloadUsesAllowedKeys",
     "cancelPayloadIsEmptyObject",
+    "protectiveExitRecoveryConfirmed",
+    "accountPositionReconciliationConfirmed",
+    "idempotentOrderRecoveryConfirmed",
     "liveOrderStillBlocked",
 ]
 
@@ -87,7 +92,7 @@ def build_profit_expectation_gate(summary: dict) -> dict:
     replay_return_to_drawdown = _float(replay_summary.get("paperReturnToDrawdown"))
     shadow_orders = shadow.get("orders", []) if isinstance(shadow.get("orders"), list) else []
     shadow_order_count = _int(shadow.get("intendedOrderCount"))
-    shadow_payload_ready = shadow_order_count == 0 or bool(shadow.get("dryRunOrderPayloadReady", True))
+    shadow_payload_ready = _shadow_payload_ready(shadow)
     contract_remaining = _string_list(contract.get("remainingForLive"))
     manual_approval = bool(summary.get("manualSmallMoneyApproval"))
     post_live_probe = summary.get("postLiveProbe", {}) if isinstance(summary.get("postLiveProbe"), dict) else {}
@@ -296,13 +301,13 @@ def build_profit_expectation_gate(summary: dict) -> dict:
             and not bool(contract.get("liveOrderApiCalled"))
             and set(contract_remaining).issubset({MANUAL_LIVE_APPROVAL_BLOCKER}),
             "blocker",
-            "Order create/list/detail/modify/cancel contract mapping must be audited while live orders stay blocked.",
+            "Order mapping, protective exits, broker reconciliation, and restart-safe idempotency must be audited while live orders stay blocked.",
             {
                 "checks": {key: contract.get(key) for key in ORDER_CONTRACT_KEYS},
                 "liveOrderApiCalled": contract.get("liveOrderApiCalled"),
                 "remainingForLive": contract_remaining,
             },
-            "contract audit true, live order API false, only manual approval may remain",
+            "contract, protection, reconciliation, and idempotency audits true; live API false; only manual approval may remain",
         ),
         _check(
             "automated_test_cleanliness",
@@ -457,11 +462,13 @@ def write_profit_expectation_gate(
     report = build_profit_expectation_gate(summary)
     out = Path(output_path)
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    atomic_write_json(out, report, keep_backup=False)
     if update_summary:
-        summary["profitExpectationGate"] = _summary_projection(report, out)
-        summary["interpretation"] = report["verdict"]
-        summary_file.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
+        with exclusive_state_lock(summary_file):
+            latest_summary = json.loads(summary_file.read_text(encoding="utf-8-sig"))
+            latest_summary["profitExpectationGate"] = _summary_projection(report, out)
+            latest_summary["interpretation"] = report["verdict"]
+            atomic_write_json(summary_file, latest_summary)
     return report
 
 
@@ -533,14 +540,41 @@ def _robust_value(report: dict) -> dict:
 def _shadow_passes(report: dict) -> bool:
     order_count = _int(report.get("intendedOrderCount"))
     orders = report.get("orders", []) if isinstance(report.get("orders"), list) else []
+    approved_count = _int(report.get("approvedCount"))
+    blocked_count = _int(report.get("blockedCount"))
+    approved_rows = sum(1 for order in orders if bool(order.get("policyApproved")))
     return (
         bool(report.get("noMoneyMode"))
         and bool(report.get("realtimeDataReady"))
         and not bool(report.get("orderApiCalled"))
         and not bool(report.get("brokerCalled"))
         and order_count == len(orders)
+        and approved_count == approved_rows
+        and blocked_count == order_count - approved_rows
         and (order_count == 0 or bool(report.get("allOrdersPolicyApproved")))
-        and (order_count == 0 or bool(report.get("dryRunOrderPayloadReady", True)))
+        and _shadow_payload_ready(report)
+    )
+
+
+def _shadow_payload_ready(report: dict) -> bool:
+    order_count = _int(report.get("intendedOrderCount"))
+    if order_count == 0:
+        return True
+    orders = report.get("orders", []) if isinstance(report.get("orders"), list) else []
+    approved_orders = [order for order in orders if bool(order.get("policyApproved"))]
+    client_ids_match = all(
+        str(order.get("clientOrderId", "")).strip()
+        and order.get("dryRunOrderPayload", {}).get("ready")
+        and order.get("dryRunOrderPayload", {}).get("payload", {}).get("clientOrderId")
+        == order.get("clientOrderId")
+        for order in approved_orders
+    )
+    return (
+        bool(report.get("dryRunOrderPayloadReady"))
+        and _int(report.get("dryRunOrderPayloadCount")) == _int(report.get("approvedCount"))
+        and _int(report.get("dryRunOrderPayloadBlockedCount")) == 0
+        and len(approved_orders) == _int(report.get("approvedCount"))
+        and client_ids_match
     )
 
 

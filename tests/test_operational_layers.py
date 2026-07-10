@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from quantbot.accounting import AccountLedger
-from quantbot.config import BacktestConfig
+from quantbot.config import BacktestConfig, parse_bool
 from quantbot.data import CorporateAction, SyntheticDataSource, adjust_for_splits, clean_bars, dividend_events
 from quantbot.data.sources import _should_skip_partial_daily_bar
 from quantbot.execution import (
@@ -40,6 +40,14 @@ from quantbot.universe import DataRoute, EnvUniverseProvider, UniverseFilter, bu
 
 
 class OperationalLayerTests(unittest.TestCase):
+    def test_backtest_config_rejects_invalid_numeric_and_boolean_values(self):
+        with self.assertRaisesRegex(ValueError, "initial_capital"):
+            BacktestConfig(initial_capital=float("nan"))
+        self.assertFalse(parse_bool("false"))
+        self.assertTrue(parse_bool("true"))
+        with self.assertRaises(ValueError):
+            parse_bool("maybe")
+
     def test_universe_routes_assets_by_symbol_type(self):
         universe = build_universe(["AAPL", "SPY", "BTC/USDT", "AAPL"])
         self.assertEqual(len(universe), 3)
@@ -73,6 +81,20 @@ class OperationalLayerTests(unittest.TestCase):
         self.assertEqual(adjusted[0].volume, 2000)
         dividends = dividend_events([CorporateAction("AAPL", datetime(2026, 1, 4, tzinfo=UTC), cash_dividend=0.25)])
         self.assertEqual(dividends[0].cash_dividend, 0.25)
+
+    def test_data_quality_rejects_non_finite_market_values(self):
+        timestamp = datetime(2026, 1, 1, tzinfo=UTC)
+        bars = [
+            Bar(timestamp, "AAPL", float("nan"), 101, 99, 100, 1_000),
+            Bar(timestamp, "MSFT", 100, 101, 99, 100, float("nan")),
+        ]
+
+        clean, report = clean_bars(bars)
+
+        self.assertEqual(clean, [])
+        self.assertEqual(report.rejected_rows, 2)
+        with self.assertRaisesRegex(ValueError, "split_ratio"):
+            adjust_for_splits([], [CorporateAction("AAPL", timestamp, split_ratio=float("nan"))])
 
     def test_yahoo_daily_source_skips_current_partial_bar_by_default(self):
         now = datetime(2026, 6, 16, 2, 30, tzinfo=UTC)
@@ -255,6 +277,14 @@ class OperationalLayerTests(unittest.TestCase):
         order = manager.submit("AAPL", OrderSide.BUY, 1)
         self.assertEqual(order.status, "filled")
         state_path.unlink(missing_ok=True)
+
+    def test_paper_broker_rejects_non_finite_execution_values(self):
+        broker = PaperBroker(state_path="reports/test_invalid_paper_state.json", fill_price=100)
+        with self.assertRaises(ValueError):
+            broker.place_market_order("AAPL", OrderSide.BUY, float("nan"))
+        broker.fill_price = float("nan")
+        with self.assertRaises(ValueError):
+            broker.place_market_order("AAPL", OrderSide.BUY, 1)
 
     def test_storage_streaming_and_accounting_layers(self):
         db_path = Path(f"reports/test_quantbot_{uuid.uuid4().hex}.sqlite3")

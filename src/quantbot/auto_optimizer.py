@@ -38,19 +38,23 @@ class AutoReplayProfile:
             high_volatility_scale=base.high_volatility_scale,
             drawdown_throttle_start_pct=base.drawdown_throttle_start_pct,
             drawdown_throttle_floor=base.drawdown_throttle_floor,
+            target_portfolio_volatility=base.target_portfolio_volatility,
+            correlation_threshold=base.correlation_threshold,
+            max_correlated_exposure=base.max_correlated_exposure,
+            risk_lookback=base.risk_lookback,
         )
 
 
 def default_auto_replay_profiles() -> list[AutoReplayProfile]:
     return [
-        AutoReplayProfile("balanced_top4", 4, 0.80, 0.20, 0.25, 0.05, 0.30),
-        AutoReplayProfile("safer_top4", 4, 0.70, 0.30, 0.20, 0.05, 0.30),
-        AutoReplayProfile("growth_top4", 4, 0.85, 0.15, 0.25, 0.05, 0.30),
-        AutoReplayProfile("concentrated_top3", 3, 0.80, 0.20, 0.25, 0.05, 0.30),
-        AutoReplayProfile("diversified_top5", 5, 0.70, 0.30, 0.20, 0.05, 0.30),
-        AutoReplayProfile("defensive_top3", 3, 0.70, 0.30, 0.20, 0.04, 0.24),
-        AutoReplayProfile("growth_controlled_top5", 5, 0.80, 0.20, 0.20, 0.05, 0.30),
-        AutoReplayProfile("max_allowed_top4", 4, 0.85, 0.15, 0.25, 0.04, 0.24),
+        AutoReplayProfile("balanced_top4", 4, 0.80, 0.20, 0.25, 0.08, 0.30),
+        AutoReplayProfile("safer_top4", 4, 0.70, 0.30, 0.20, 0.08, 0.30),
+        AutoReplayProfile("growth_top4", 4, 0.85, 0.15, 0.25, 0.10, 0.30),
+        AutoReplayProfile("concentrated_top3", 3, 0.80, 0.20, 0.25, 0.08, 0.30),
+        AutoReplayProfile("diversified_top5", 5, 0.70, 0.30, 0.20, 0.08, 0.30),
+        AutoReplayProfile("defensive_top3", 3, 0.70, 0.30, 0.20, 0.06, 0.24),
+        AutoReplayProfile("growth_controlled_top5", 5, 0.80, 0.20, 0.20, 0.08, 0.30),
+        AutoReplayProfile("max_allowed_top4", 4, 0.85, 0.15, 0.25, 0.10, 0.24),
     ]
 
 
@@ -76,6 +80,8 @@ def optimize_auto_replay_profiles(
             rows=base_config.rows,
             top_k=profile.top_k,
             interval_seconds=base_config.interval_seconds,
+            min_rebalance_interval_seconds=base_config.min_rebalance_interval_seconds,
+            min_trade_pct=base_config.min_trade_pct,
             fee_bps=base_config.fee_bps,
             slippage_bps=base_config.slippage_bps,
             csv_path=base_config.csv_path,
@@ -103,10 +109,11 @@ def optimize_auto_replay_profiles(
         "readyProfileCount": len(ready),
         "profileCount": len(rows),
         "profiles": ranked,
-        "selectionRule": "highest risk-adjusted score among profiles with no paper blockers",
+        "selectionRule": "highest risk-adjusted score among profiles with no paper or segment-stability blockers",
         "notes": [
             "Activation blockers are ignored for profile ranking because they are broker-review gates, not strategy edge failures.",
             "Optimization uses historical paper replay only and does not call order endpoints.",
+            "Profiles must remain stable across contiguous replay segments, not only rank well over the full sample.",
         ],
     }
     path = Path(summary_path)
@@ -124,13 +131,16 @@ def score_replay_report(report: dict) -> float:
     recent_return = float(summary.get("paperRecentReturn", 0.0) or 0.0)
     recent_profit_factor = float(summary.get("paperRecentProfitFactor", 0.0) or 0.0)
     expectancy = float(summary.get("paperExpectancy", 0.0) or 0.0)
+    stability = replay_stability_metrics(report)
     score = 0.0
     score += (total_return / max(drawdown, 0.025)) * 15.0
     score += profit_factor * 10.0
     score += recent_profit_factor * 4.0
     score += recent_return * 30.0
     score += expectancy * 2_000.0
+    score += stability["positiveSegmentRate"] * 8.0
     score -= max(0.0, drawdown - 0.08) * 150.0
+    score -= max(0.0, -stability["worstSegmentReturn"] - 0.03) * 120.0
     score -= len(blockers) * 25.0
     if total_return <= 0.0:
         score -= 30.0
@@ -142,6 +152,16 @@ def score_replay_report(report: dict) -> float:
 def _profile_row(profile: AutoReplayProfile, report: dict, report_path: Path) -> dict:
     paper_blockers = [item for item in report.get("blockers", []) if item not in ACTIVATION_BLOCKERS]
     summary = report.get("readinessSummary", {})
+    stability = replay_stability_metrics(report)
+    stability_ready = (
+        stability["segmentCount"] < 2
+        or (
+            stability["positiveSegmentRate"] >= 0.50
+            and stability["worstSegmentReturn"] >= -0.08
+        )
+    )
+    if not stability_ready:
+        paper_blockers.append("profile_segment_instability")
     return {
         "profile": asdict(profile),
         "reportPath": report_path.as_posix(),
@@ -149,6 +169,7 @@ def _profile_row(profile: AutoReplayProfile, report: dict, report_path: Path) ->
         "paperBlockers": paper_blockers,
         "activationBlockers": [item for item in report.get("blockers", []) if item in ACTIVATION_BLOCKERS],
         "optimizationScore": score_replay_report(report),
+        "selectionStability": stability,
         "metrics": {
             "return": summary.get("paperProfitPct"),
             "maxDrawdown": summary.get("paperMaxDrawdown"),
@@ -158,4 +179,49 @@ def _profile_row(profile: AutoReplayProfile, report: dict, report_path: Path) ->
             "expectancy": summary.get("paperExpectancy"),
             "positiveCycleRate": summary.get("paperPositiveCycleRate"),
         },
+    }
+
+
+def replay_stability_metrics(report: dict, *, segments: int = 4) -> dict[str, float | int]:
+    equities = [
+        float(row.get("equity", 0.0) or 0.0)
+        for row in report.get("cycleEquity", [])
+        if float(row.get("equity", 0.0) or 0.0) > 0
+    ]
+    period_count = len(equities) - 1
+    segment_count = min(max(0, segments), period_count)
+    if segment_count <= 0:
+        return {
+            "segmentCount": 0,
+            "positiveSegmentRate": 0.0,
+            "worstSegmentReturn": 0.0,
+            "maxSegmentDrawdown": 0.0,
+        }
+    segment_returns = []
+    segment_drawdowns = []
+    for index in range(segment_count):
+        start = round(index * period_count / segment_count)
+        end = round((index + 1) * period_count / segment_count)
+        values = equities[start : end + 1]
+        if len(values) < 2 or values[0] <= 0:
+            continue
+        segment_returns.append(values[-1] / values[0] - 1.0)
+        peak = values[0]
+        worst = 0.0
+        for value in values:
+            peak = max(peak, value)
+            worst = max(worst, 1.0 - value / peak)
+        segment_drawdowns.append(worst)
+    if not segment_returns:
+        return {
+            "segmentCount": 0,
+            "positiveSegmentRate": 0.0,
+            "worstSegmentReturn": 0.0,
+            "maxSegmentDrawdown": 0.0,
+        }
+    return {
+        "segmentCount": len(segment_returns),
+        "positiveSegmentRate": sum(value > 0 for value in segment_returns) / len(segment_returns),
+        "worstSegmentReturn": min(segment_returns),
+        "maxSegmentDrawdown": max(segment_drawdowns, default=0.0),
     }

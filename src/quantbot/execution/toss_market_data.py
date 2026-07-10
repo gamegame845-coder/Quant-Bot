@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import urllib.error
 import urllib.parse
@@ -45,7 +46,9 @@ class TossMarketDataClient:
         self.account_id = account_id
         self.client_id = client_id
         self.client_secret = client_secret
-        self.timeout_seconds = timeout_seconds
+        self.timeout_seconds = float(timeout_seconds)
+        if not math.isfinite(self.timeout_seconds) or self.timeout_seconds <= 0:
+            raise ValueError("timeout_seconds must be finite and positive")
         self.auto_refresh_token = auto_refresh_token
 
     def configured(self) -> bool:
@@ -240,6 +243,8 @@ def _decimal_float(value: Any) -> float:
         decimal = Decimal(str(value))
     except (InvalidOperation, ValueError) as exc:
         raise ValueError(f"invalid decimal value: {value}") from exc
+    if not decimal.is_finite():
+        raise ValueError(f"decimal value must be finite: {value}")
     return float(decimal)
 
 

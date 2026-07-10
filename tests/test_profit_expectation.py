@@ -66,6 +66,15 @@ class ProfitExpectationGateTests(unittest.TestCase):
         self.assertIn("shadow_dry_run_order_payload", report["blockers"])
         self.assertFalse(report["tinyLiveProbeTechnicallyReady"])
 
+    def test_gate_fails_closed_when_dry_run_payload_readiness_is_missing(self):
+        summary = _summary()
+        summary["shadowExecution"].pop("dryRunOrderPayloadReady")
+
+        report = build_profit_expectation_gate(summary)
+
+        self.assertFalse(report["profitExpectationReady"])
+        self.assertIn("shadow_dry_run_order_payload", report["blockers"])
+
     def test_gate_keeps_live_probe_blocked_until_forward_validation_clears(self):
         summary = _summary()
         summary["forwardValidationGate"]["forwardValidationReady"] = False
@@ -79,6 +88,15 @@ class ProfitExpectationGateTests(unittest.TestCase):
         self.assertFalse(report["readyForTinyLiveProbe"])
         self.assertIn("forward_validation_gate", report["liveProbeBlockers"])
         self.assertIn("forward_validation_evidence", report["deploymentBlockers"])
+
+    def test_gate_requires_protective_exit_and_reconciliation_contracts(self):
+        summary = _summary()
+        summary["tossOrderContractAudit"]["protectiveExitRecoveryConfirmed"] = False
+
+        report = build_profit_expectation_gate(summary)
+
+        self.assertFalse(report["profitExpectationReady"])
+        self.assertIn("official_order_contract_guard", report["blockers"])
 
     def test_write_gate_updates_summary_projection(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -166,7 +184,17 @@ def _summary():
             "dryRunOrderPayloadBlockedCount": 0,
             "allOrdersPolicyApproved": True,
             "marketData": {"provider": "toss", "priceCount": 10, "orderbookCount": 10, "errors": []},
-            "orders": [{"symbol": "XLK", "policyApproved": True, "dryRunOrderPayload": {"ready": True}}],
+            "orders": [
+                {
+                    "symbol": "XLK",
+                    "policyApproved": True,
+                    "clientOrderId": "qb_profit_test",
+                    "dryRunOrderPayload": {
+                        "ready": True,
+                        "payload": {"clientOrderId": "qb_profit_test"},
+                    },
+                }
+            ],
         },
         "additionalShadowExecutions": [
             {
@@ -198,6 +226,9 @@ def _summary():
             "modifyPayloadMatchesRequired": True,
             "modifyPayloadUsesAllowedKeys": True,
             "cancelPayloadIsEmptyObject": True,
+            "protectiveExitRecoveryConfirmed": True,
+            "accountPositionReconciliationConfirmed": True,
+            "idempotentOrderRecoveryConfirmed": True,
             "liveOrderApiCalled": False,
             "liveOrderStillBlocked": True,
             "remainingForLive": ["manual_small-money_approval"],

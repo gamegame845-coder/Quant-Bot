@@ -17,9 +17,20 @@ from quantbot.data import SyntheticDataSource
 from quantbot.execution import TossSecuritiesScaffold
 from quantbot.models import OrderSide, Position
 from quantbot.risk import RiskManager
+from quantbot.storage import StateStorageError, json_payload_checksum
 
 
 class AutoTraderTests(unittest.TestCase):
+    def test_invalid_auto_config_is_rejected_before_use(self):
+        with self.assertRaisesRegex(ValueError, "initial_capital"):
+            AutoTradeConfig(initial_capital=float("nan"))
+        with self.assertRaisesRegex(ValueError, "rows must be at least 90"):
+            AutoTradeConfig(rows=89)
+        with self.assertRaisesRegex(ValueError, "fee_bps"):
+            AutoTradeConfig(fee_bps=-1)
+        with self.assertRaisesRegex(ValueError, "Unsupported auto-trader source"):
+            AutoTradeConfig(source="unknown")
+
     def test_scores_candidates_with_stock_quality_gates(self):
         bars = SyntheticDataSource(rows=180).fetch(["SPY", "QQQ", "AAPL", "MSFT", "005930.KS"])
         grouped = group_bars(bars)
@@ -148,32 +159,35 @@ class AutoTraderTests(unittest.TestCase):
     def test_legacy_multi_symbol_state_is_cleared_on_load(self):
         state_path = Path("reports/test_auto_legacy_state.json")
         state_path.parent.mkdir(exist_ok=True)
-        state_path.write_text(
-            json.dumps(
+        payload = {
+            "stateRevision": 0,
+            "stateIntegrityError": "",
+            "config": {
+                "source": "synthetic",
+                "symbols": ["BTC/USDT", "ETH/USDT"],
+                "initialCapital": 1_000,
+                "topK": 3,
+            },
+            "cash": 500,
+            "positions": {"ETH/USDT": {"quantity": 1, "avgPrice": 100}},
+            "lastPrices": {"ETH/USDT": 100},
+            "trades": [
                 {
-                    "config": {
-                        "source": "synthetic",
-                        "symbols": ["BTC/USDT", "ETH/USDT"],
-                        "initialCapital": 1_000,
-                        "topK": 3,
-                    },
-                    "cash": 500,
-                    "positions": {"ETH/USDT": {"quantity": 1, "avgPrice": 100}},
-                    "trades": [
-                        {
-                            "timestamp": datetime.now(tz=UTC).isoformat(),
-                            "symbol": "ETH/USDT",
-                            "side": "buy",
-                            "quantity": 1,
-                            "price": 100,
-                            "fee": 0,
-                            "reason": "legacy_multi_symbol",
-                        }
-                    ],
-                    "cycles": [{"timestamp": datetime.now(tz=UTC).isoformat(), "orders": 1}],
-                    "cycleCount": 1,
+                    "timestamp": datetime.now(tz=UTC).isoformat(),
+                    "symbol": "ETH/USDT",
+                    "side": "buy",
+                    "quantity": 1,
+                    "price": 100,
+                    "fee": 0,
+                    "reason": "legacy_multi_symbol",
                 }
-            ),
+            ],
+            "cycles": [{"timestamp": datetime.now(tz=UTC).isoformat(), "orders": 1}],
+            "cycleCount": 1,
+        }
+        payload["stateChecksum"] = json_payload_checksum(payload)
+        state_path.write_text(
+            json.dumps(payload),
             encoding="utf-8",
         )
         trader = PaperAutoTrader(state_path)
@@ -201,12 +215,234 @@ class AutoTraderTests(unittest.TestCase):
         state_path.unlink(missing_ok=True)
         trader = PaperAutoTrader(state_path, AutoTradeConfig(source="synthetic", symbols=["SPY"], rows=120))
         trader.positions["SPY"] = Position(symbol="SPY", quantity=1.0, avg_price=100.0)
-        trader.last_prices["SPY"] = 94.0
+        trader.last_prices["SPY"] = 91.0
         targets = {"SPY": 0.25}
 
         trader._apply_protective_exits(targets)
 
         self.assertEqual(targets["SPY"], 0.0)
+        state_path.unlink(missing_ok=True)
+
+    def test_protective_exit_zeroes_take_profit_target(self):
+        state_path = Path("reports/test_take_profit_exit_state.json")
+        state_path.unlink(missing_ok=True)
+        trader = PaperAutoTrader(state_path, AutoTradeConfig(source="synthetic", symbols=["SPY"], rows=120))
+        trader.positions["SPY"] = Position(symbol="SPY", quantity=1.0, avg_price=100.0)
+        trader.last_prices["SPY"] = 131.0
+        targets = {"SPY": 0.25}
+
+        trader._apply_protective_exits(targets)
+
+        self.assertEqual(targets["SPY"], 0.0)
+        state_path.unlink(missing_ok=True)
+
+    def test_full_exit_bypasses_min_trade_deadband(self):
+        state_path = Path("reports/test_small_full_exit_state.json")
+        state_path.unlink(missing_ok=True)
+        trader = PaperAutoTrader(
+            state_path,
+            AutoTradeConfig(
+                source="synthetic",
+                symbols=["SPY"],
+                initial_capital=10_000,
+                min_rebalance_interval_seconds=0,
+                min_trade_pct=0.01,
+            ),
+        )
+        trader.positions["SPY"] = Position(symbol="SPY", quantity=0.5, avg_price=100.0)
+        trader.last_prices["SPY"] = 90.0
+
+        orders = trader._rebalance({"SPY": 0.0}, trader.last_prices)
+
+        self.assertEqual(len(orders), 1)
+        self.assertEqual(orders[0].side, OrderSide.SELL)
+        self.assertTrue(trader.positions["SPY"].is_flat)
+        state_path.unlink(missing_ok=True)
+
+    def test_risk_state_survives_restart_and_reconfigure(self):
+        state_path = Path("reports/test_persisted_risk_state.json")
+        backup_path = state_path.with_name(f"{state_path.name}.bak")
+        state_path.unlink(missing_ok=True)
+        backup_path.unlink(missing_ok=True)
+        config = AutoTradeConfig(source="synthetic", symbols=["SPY"], initial_capital=10_000)
+        trader = PaperAutoTrader(state_path, config)
+        trader.risk_manager.state.high_watermark = 12_000
+        trader.risk_manager.state.current_day = datetime(2026, 7, 10, tzinfo=UTC).date()
+        trader.risk_manager.state.day_start_equity = 11_000
+        trader.risk_manager.state.kill_switch_active = True
+        trader.risk_manager.state.reason = "max drawdown breached: 10.00%"
+        trader.cycles = [{"timestamp": "2026-07-10T01:00:00+00:00", "equity": 11_000}]
+        trader.save()
+
+        restored = PaperAutoTrader(state_path)
+        restored.configure(config)
+
+        self.assertEqual(restored.risk_manager.state.high_watermark, 12_000)
+        self.assertEqual(restored.risk_manager.state.day_start_equity, 11_000)
+        self.assertTrue(restored.risk_manager.state.kill_switch_active)
+        self.assertIn("max drawdown", restored.risk_manager.state.reason)
+        state_path.unlink(missing_ok=True)
+        backup_path.unlink(missing_ok=True)
+
+    def test_corrupt_primary_state_recovers_backup_but_stays_fail_closed(self):
+        state_path = Path("reports/test_corrupt_auto_state.json")
+        backup_path = state_path.with_name(f"{state_path.name}.bak")
+        state_path.unlink(missing_ok=True)
+        backup_path.unlink(missing_ok=True)
+        trader = PaperAutoTrader(state_path, AutoTradeConfig(source="synthetic", symbols=["SPY"]))
+        trader.save()
+        trader.cash = 900
+        trader.save()
+        state_path.write_text("{broken", encoding="utf-8")
+
+        recovered = PaperAutoTrader(state_path)
+
+        self.assertTrue(recovered.emergency_stop)
+        self.assertTrue(recovered.state_integrity_error)
+        self.assertTrue(recovered.risk_manager.state.kill_switch_active)
+        with self.assertRaises(RuntimeError):
+            recovered.start()
+
+        recovered.reset()
+        repaired = PaperAutoTrader(state_path)
+        self.assertFalse(repaired.state_integrity_error)
+        state_path.unlink(missing_ok=True)
+        backup_path.unlink(missing_ok=True)
+
+    def test_missing_primary_recovers_backup_but_stays_fail_closed(self):
+        state_path = Path("reports/test_missing_primary_state.json")
+        backup_path = state_path.with_name(f"{state_path.name}.bak")
+        state_path.unlink(missing_ok=True)
+        backup_path.unlink(missing_ok=True)
+        trader = PaperAutoTrader(state_path, AutoTradeConfig(source="synthetic", symbols=["SPY"]))
+        trader.save()
+        trader.cash = 900
+        trader.save()
+        state_path.unlink()
+
+        recovered = PaperAutoTrader(state_path)
+
+        self.assertEqual(recovered.cash, trader.config.initial_capital)
+        self.assertTrue(recovered.emergency_stop)
+        self.assertIn("recovered", recovered.state_integrity_error)
+        state_path.unlink(missing_ok=True)
+        backup_path.unlink(missing_ok=True)
+
+    def test_initial_cycle_failure_does_not_start_background_thread(self):
+        state_path = Path("reports/test_initial_cycle_failure.json")
+        state_path.unlink(missing_ok=True)
+        trader = PaperAutoTrader(state_path, AutoTradeConfig(source="synthetic", symbols=["SPY"]))
+        trader.run_once = lambda: (_ for _ in ()).throw(ValueError("cycle failed"))
+
+        with self.assertRaisesRegex(RuntimeError, "Initial automatic trading cycle failed"):
+            trader.start()
+
+        self.assertFalse(trader.running)
+        self.assertIsNone(trader.thread)
+        self.assertTrue(trader.stop_event.is_set())
+        state_path.unlink(missing_ok=True)
+        state_path.with_name(f"{state_path.name}.bak").unlink(missing_ok=True)
+
+    def test_stale_state_revision_cannot_overwrite_newer_process(self):
+        state_path = Path("reports/test_state_revision_conflict.json")
+        backup_path = state_path.with_name(f"{state_path.name}.bak")
+        state_path.unlink(missing_ok=True)
+        backup_path.unlink(missing_ok=True)
+        seed = PaperAutoTrader(state_path, AutoTradeConfig(source="synthetic", symbols=["SPY"]))
+        seed.save()
+        first = PaperAutoTrader(state_path)
+        stale = PaperAutoTrader(state_path)
+        first.cash = 950
+        first.save()
+
+        with self.assertRaises(StateStorageError):
+            stale.save()
+
+        self.assertTrue(stale.emergency_stop)
+        self.assertIn("Concurrent state update", stale.state_integrity_error)
+        state_path.unlink(missing_ok=True)
+        backup_path.unlink(missing_ok=True)
+
+    def test_non_finite_state_is_rejected_before_disk_write(self):
+        state_path = Path("reports/test_non_finite_state.json")
+        backup_path = state_path.with_name(f"{state_path.name}.bak")
+        state_path.unlink(missing_ok=True)
+        backup_path.unlink(missing_ok=True)
+        trader = PaperAutoTrader(state_path, AutoTradeConfig(source="synthetic", symbols=["SPY"]))
+        trader.save()
+        trader.cash = float("nan")
+
+        with self.assertRaises(StateStorageError):
+            trader.save()
+
+        self.assertTrue(trader.emergency_stop)
+        restored = PaperAutoTrader(state_path)
+        self.assertFalse(restored.state_integrity_error)
+        self.assertEqual(restored.cash, trader.config.initial_capital)
+        state_path.unlink(missing_ok=True)
+        backup_path.unlink(missing_ok=True)
+
+    def test_tampered_disk_state_cannot_be_overwritten(self):
+        state_path = Path("reports/test_tampered_state.json")
+        backup_path = state_path.with_name(f"{state_path.name}.bak")
+        state_path.unlink(missing_ok=True)
+        backup_path.unlink(missing_ok=True)
+        trader = PaperAutoTrader(state_path, AutoTradeConfig(source="synthetic", symbols=["SPY"]))
+        trader.save()
+
+        payload = json.loads(state_path.read_text(encoding="utf-8"))
+        payload["cash"] += 1.0
+        state_path.write_text(json.dumps(payload), encoding="utf-8")
+
+        with self.assertRaises(StateStorageError):
+            trader.save()
+
+        self.assertTrue(trader.emergency_stop)
+        self.assertIn("checksum", trader.state_integrity_error)
+        state_path.unlink(missing_ok=True)
+        backup_path.unlink(missing_ok=True)
+
+    def test_rebalance_cooldown_blocks_new_risk_but_allows_reduction(self):
+        state_path = Path("reports/test_rebalance_cooldown_state.json")
+        state_path.unlink(missing_ok=True)
+        trader = PaperAutoTrader(
+            state_path,
+            AutoTradeConfig(
+                source="synthetic",
+                symbols=["SPY"],
+                min_rebalance_interval_seconds=900,
+                min_trade_pct=0.0,
+            ),
+        )
+        trader.last_prices["SPY"] = 100.0
+
+        first = trader._rebalance({"SPY": 0.25}, trader.last_prices)
+        blocked_add = trader._rebalance({"SPY": 0.40}, trader.last_prices)
+        allowed_exit = trader._rebalance({"SPY": 0.0}, trader.last_prices)
+
+        self.assertEqual(len(first), 1)
+        self.assertEqual(blocked_add, [])
+        self.assertEqual(len(allowed_exit), 1)
+        self.assertEqual(allowed_exit[0].side, OrderSide.SELL)
+        state_path.unlink(missing_ok=True)
+
+    def test_min_trade_deadband_skips_small_rebalances(self):
+        state_path = Path("reports/test_rebalance_deadband_state.json")
+        state_path.unlink(missing_ok=True)
+        trader = PaperAutoTrader(
+            state_path,
+            AutoTradeConfig(
+                source="synthetic",
+                symbols=["SPY"],
+                min_rebalance_interval_seconds=0,
+                min_trade_pct=0.01,
+            ),
+        )
+        trader.last_prices["SPY"] = 100.0
+
+        orders = trader._rebalance({"SPY": 0.005}, trader.last_prices)
+
+        self.assertEqual(orders, [])
         state_path.unlink(missing_ok=True)
 
     def test_asset_images_prefer_real_logo_sources(self):
@@ -223,6 +459,13 @@ class AutoTraderTests(unittest.TestCase):
         broker = TossSecuritiesScaffold(risk_manager=RiskManager())
         with self.assertRaises(ValueError):
             broker.place_market_order("BTC/USDT", OrderSide.BUY, 1.0)
+
+    def test_toss_scaffold_rejects_non_finite_orders(self):
+        broker = TossSecuritiesScaffold(risk_manager=RiskManager())
+        with self.assertRaises(ValueError):
+            broker.place_market_order("AAPL", OrderSide.BUY, float("nan"))
+        with self.assertRaises(ValueError):
+            broker.limit_order_payload("AAPL", OrderSide.BUY, quantity=1, limit_price=float("nan"))
 
     def test_toss_scaffold_builds_official_quantity_order_payload(self):
         broker = TossSecuritiesScaffold(risk_manager=RiskManager())

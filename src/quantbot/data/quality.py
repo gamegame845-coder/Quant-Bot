@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -152,8 +153,8 @@ def adjust_for_splits(bars: list[Bar], actions: list[CorporateAction]) -> list[B
         return list(bars)
     actions_by_symbol: dict[str, list[CorporateAction]] = {}
     for action in actions:
-        if action.split_ratio <= 0:
-            raise ValueError("split_ratio must be positive")
+        if not math.isfinite(action.split_ratio) or action.split_ratio <= 0:
+            raise ValueError("split_ratio must be finite and positive")
         actions_by_symbol.setdefault(action.symbol, []).append(action)
 
     adjusted = []

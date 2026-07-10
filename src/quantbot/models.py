@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
@@ -28,8 +29,14 @@ class Bar:
 
     def validate(self) -> None:
         values = [self.open, self.high, self.low, self.close]
+        if not self.symbol.strip():
+            raise ValueError("Bar symbol must not be empty")
+        if any(not math.isfinite(v) for v in values):
+            raise ValueError(f"OHLC prices must be finite for {self.symbol} at {self.timestamp}")
         if any(v <= 0 for v in values):
             raise ValueError(f"OHLC prices must be positive for {self.symbol} at {self.timestamp}")
+        if not math.isfinite(self.volume) or self.volume < 0:
+            raise ValueError(f"Volume must be finite and non-negative for {self.symbol} at {self.timestamp}")
         if self.high < max(self.open, self.close, self.low):
             raise ValueError(f"High is inconsistent for {self.symbol} at {self.timestamp}")
         if self.low > min(self.open, self.close, self.high):

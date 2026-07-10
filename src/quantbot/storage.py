@@ -1,10 +1,121 @@
 from __future__ import annotations
 
+import hashlib
 import json
+import os
+import shutil
 import sqlite3
+import threading
+from collections.abc import Callable
+from contextlib import contextmanager
 from pathlib import Path
+from typing import Any, Iterator
 
 from quantbot.models import PortfolioSnapshot, Trade
+
+
+class StateStorageError(RuntimeError):
+    pass
+
+
+def read_json_with_backup(
+    path: str | Path,
+    *,
+    validator: Callable[[dict[str, Any]], None] | None = None,
+) -> tuple[dict[str, Any], bool]:
+    target = Path(path)
+    errors = []
+    for candidate, recovered in ((target, False), (_backup_path(target), True)):
+        if not candidate.exists():
+            continue
+        try:
+            payload = json.loads(candidate.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            errors.append(f"{candidate}: {exc}")
+            continue
+        if not isinstance(payload, dict):
+            errors.append(f"{candidate}: root must be a JSON object")
+            continue
+        if validator is not None:
+            try:
+                validator(payload)
+            except (StateStorageError, TypeError, ValueError) as exc:
+                errors.append(f"{candidate}: {exc}")
+                continue
+        return payload, recovered
+    detail = "; ".join(errors) if errors else "state and backup files do not exist"
+    raise StateStorageError(f"Unable to read state safely: {detail}")
+
+
+def read_json_object(path: str | Path) -> dict[str, Any]:
+    target = Path(path)
+    try:
+        payload = json.loads(target.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise StateStorageError(f"Unable to read {target}: {exc}") from exc
+    if not isinstance(payload, dict):
+        raise StateStorageError(f"Unable to read {target}: root must be a JSON object")
+    return payload
+
+
+def atomic_write_json(
+    path: str | Path,
+    payload: dict[str, Any],
+    *,
+    keep_backup: bool = True,
+) -> None:
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temporary = target.with_name(f".{target.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    try:
+        with temporary.open("w", encoding="utf-8", newline="\n") as handle:
+            json.dump(payload, handle, ensure_ascii=False, indent=2, allow_nan=False)
+            handle.flush()
+            os.fsync(handle.fileno())
+        if keep_backup and target.exists():
+            shutil.copy2(target, _backup_path(target))
+        os.replace(temporary, target)
+    except (OSError, TypeError, ValueError) as exc:
+        raise StateStorageError(f"Unable to write {target} atomically: {exc}") from exc
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+@contextmanager
+def exclusive_state_lock(path: str | Path) -> Iterator[None]:
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    lock_path = target.with_name(f"{target.name}.lock")
+    try:
+        descriptor = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    except FileExistsError as exc:
+        raise StateStorageError(
+            f"State is already locked: {lock_path}. Refusing concurrent writes; inspect a stale lock manually."
+        ) from exc
+    try:
+        with os.fdopen(descriptor, "w", encoding="ascii") as handle:
+            handle.write(f"pid={os.getpid()} thread={threading.get_ident()}\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        yield
+    finally:
+        lock_path.unlink(missing_ok=True)
+
+
+def _backup_path(path: Path) -> Path:
+    return path.with_name(f"{path.name}.bak")
+
+
+def json_payload_checksum(payload: dict[str, Any], *, checksum_key: str = "stateChecksum") -> str:
+    canonical_payload = {key: value for key, value in payload.items() if key != checksum_key}
+    encoded = json.dumps(
+        canonical_payload,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+        allow_nan=False,
+    ).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
 
 
 class SQLiteStore:

@@ -4,6 +4,7 @@ from pathlib import Path
 
 from quantbot.execution import (
     ExecutionPolicy,
+    ExecutionPolicyConfig,
     OrderBook,
     OrderBookLevel,
     OrderManager,
@@ -13,6 +14,39 @@ from quantbot.models import OrderSide
 
 
 class ExecutionPolicyTests(unittest.TestCase):
+    def test_invalid_policy_inputs_fail_closed(self):
+        with self.assertRaisesRegex(ValueError, "max_spread_pct"):
+            ExecutionPolicyConfig(max_spread_pct=float("nan"))
+        with self.assertRaisesRegex(ValueError, "max_price_age_seconds"):
+            ExecutionPolicyConfig(max_price_age_seconds=float("nan"))
+        policy = ExecutionPolicy()
+        invalid_price = policy.review(_request(symbol="AAPL", side=OrderSide.BUY, reference_price=float("nan")))
+        crossed_book = policy.review(
+            _request(
+                symbol="AAPL",
+                side=OrderSide.BUY,
+                reference_price=200,
+                order_book=OrderBook(
+                    "AAPL",
+                    bids=[OrderBookLevel(201, 10)],
+                    asks=[OrderBookLevel(200, 10)],
+                ),
+            )
+        )
+        future_price = policy.review(
+            _request(
+                symbol="AAPL",
+                side=OrderSide.BUY,
+                reference_price=200,
+                price_updated_at=datetime(2026, 6, 16, 14, 1, tzinfo=UTC),
+            )
+        )
+
+        self.assertFalse(invalid_price.approved)
+        self.assertFalse(crossed_book.approved)
+        self.assertIn("crossed", crossed_book.block_reason)
+        self.assertFalse(future_price.approved)
+        self.assertIn("future", future_price.block_reason)
     def test_policy_approves_regular_hours_protected_limit(self):
         policy = ExecutionPolicy()
         book = OrderBook(

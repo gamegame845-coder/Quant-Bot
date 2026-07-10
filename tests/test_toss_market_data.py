@@ -70,6 +70,17 @@ class TossMarketDataTests(unittest.TestCase):
         self.assertEqual(detail["result"]["orderId"], "order-1")
         self.assertIn(("/api/v1/orders", {"status": "OPEN", "symbol": "005930"}), client.calls)
 
+    def test_non_finite_market_data_is_rejected(self):
+        client = FakeTossMarketDataClient()
+        client._get_json = lambda path, query=None: {
+            "result": [{"symbol": "AAPL", "lastPrice": "NaN"}]
+        }
+
+        with self.assertRaisesRegex(ValueError, "finite"):
+            client.fetch_prices(["AAPL"])
+        with self.assertRaisesRegex(ValueError, "timeout_seconds"):
+            TossMarketDataClient(timeout_seconds=float("nan"))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -67,6 +67,9 @@ def build_live_readiness_report(
     exposure_scale = float(getattr(market_regime, "exposure_scale", 0.0) or 0.0)
     official_contract_ready = _env_enabled("TOSS_SECURITIES_OFFICIAL_CONTRACT_CONFIRMED")
     order_mapping_ready = _env_enabled("TOSS_SECURITIES_ORDER_MAPPING_REVIEWED")
+    protective_exit_ready = _env_enabled("TOSS_PROTECTIVE_EXIT_RECOVERY_CONFIRMED")
+    account_reconciliation_ready = _env_enabled("TOSS_ACCOUNT_RECONCILIATION_CONFIRMED")
+    idempotent_recovery_ready = _env_enabled("TOSS_IDEMPOTENT_ORDER_RECOVERY_CONFIRMED")
 
     checks = [
         _check(
@@ -184,6 +187,37 @@ def build_live_readiness_report(
             "25%/85%/10%/long-only",
         ),
         _check(
+            "portfolio_risk_overlay",
+            "Portfolio volatility and correlation controls",
+            bool(risk)
+            and 0 < float(getattr(risk, "target_portfolio_volatility", 0.0)) <= 0.20
+            and 0 < float(getattr(risk, "max_correlated_exposure", 0.0)) <= 0.60
+            and 0.50 <= float(getattr(risk, "correlation_threshold", 0.0)) <= 0.90
+            and int(getattr(risk, "risk_lookback", 0) or 0) >= 40,
+            "blocker",
+            "Live sizing must cap estimated portfolio volatility and highly correlated exposure.",
+            {
+                "targetPortfolioVolatility": getattr(risk, "target_portfolio_volatility", None),
+                "maxCorrelatedExposure": getattr(risk, "max_correlated_exposure", None),
+                "correlationThreshold": getattr(risk, "correlation_threshold", None),
+                "riskLookback": getattr(risk, "risk_lookback", None),
+            },
+            "target volatility <= 20%, correlated exposure <= 60%, lookback >= 40",
+        ),
+        _check(
+            "turnover_guard",
+            "Turnover and rebalance guard",
+            float(getattr(config, "min_trade_pct", 0.0) or 0.0) >= 0.005
+            and int(getattr(config, "min_rebalance_interval_seconds", 0) or 0) >= 300,
+            "blocker",
+            "Small target changes and rapid repeated entries must be suppressed before live use.",
+            {
+                "minTradePct": getattr(config, "min_trade_pct", None),
+                "minRebalanceIntervalSeconds": getattr(config, "min_rebalance_interval_seconds", None),
+            },
+            "min trade >= 0.5% NAV and entry cooldown >= 300 seconds",
+        ),
+        _check(
             "kill_switch_clear",
             "중단 스위치 정상",
             not emergency_stop and not risk_reason,
@@ -209,6 +243,33 @@ def build_live_readiness_report(
             "공식 주문 엔드포인트와 요청/응답 스키마를 확인하고 코드 리뷰가 끝나야 실주문을 허용합니다.",
             order_mapping_ready,
             "TOSS_SECURITIES_ORDER_MAPPING_REVIEWED=true",
+        ),
+        _check(
+            "protective_exit_recovery",
+            "Protective exit recovery",
+            protective_exit_ready,
+            "blocker",
+            "Stop/exit orders must survive process restarts and API interruptions before live use.",
+            protective_exit_ready,
+            "TOSS_PROTECTIVE_EXIT_RECOVERY_CONFIRMED=true",
+        ),
+        _check(
+            "account_reconciliation",
+            "Broker account reconciliation",
+            account_reconciliation_ready,
+            "blocker",
+            "Local cash and positions must reconcile with broker truth before every live order cycle.",
+            account_reconciliation_ready,
+            "TOSS_ACCOUNT_RECONCILIATION_CONFIRMED=true",
+        ),
+        _check(
+            "idempotent_order_recovery",
+            "Idempotent order recovery",
+            idempotent_recovery_ready,
+            "blocker",
+            "Client order IDs and restart recovery must prevent duplicate submissions.",
+            idempotent_recovery_ready,
+            "TOSS_IDEMPOTENT_ORDER_RECOVERY_CONFIRMED=true",
         ),
         _check(
             "fresh_prices",
@@ -258,6 +319,13 @@ def build_live_readiness_report(
             "paperExpectancy": paper_expectancy,
             "paperProfitFactor": paper_profit_factor,
             "paperReturnToDrawdown": paper_return_to_drawdown,
+            "targetPortfolioVolatility": getattr(risk, "target_portfolio_volatility", None),
+            "maxCorrelatedExposure": getattr(risk, "max_correlated_exposure", None),
+            "minTradePct": getattr(config, "min_trade_pct", None),
+            "minRebalanceIntervalSeconds": getattr(config, "min_rebalance_interval_seconds", None),
+            "protectiveExitRecoveryConfirmed": protective_exit_ready,
+            "accountReconciliationConfirmed": account_reconciliation_ready,
+            "idempotentOrderRecoveryConfirmed": idempotent_recovery_ready,
         },
     }
 

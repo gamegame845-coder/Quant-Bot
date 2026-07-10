@@ -1,12 +1,12 @@
 from __future__ import annotations
 
-import json
+import hmac
 import math
 import os
 import threading
 import time
 from dataclasses import asdict, dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from statistics import mean, pstdev
 from urllib.parse import urlencode
@@ -18,7 +18,15 @@ from quantbot.indicators import bollinger, macd, max_drawdown, realized_volatili
 from quantbot.live_readiness import build_live_readiness_report
 from quantbot.monitoring import build_health_report, serialize_health
 from quantbot.models import Bar, OrderSide, PortfolioSnapshot, Position, Trade
-from quantbot.risk import RiskConfig, RiskManager
+from quantbot.risk import RiskConfig, RiskManager, dated_returns_from_bars
+from quantbot.storage import (
+    StateStorageError,
+    atomic_write_json,
+    exclusive_state_lock,
+    json_payload_checksum,
+    read_json_object,
+    read_json_with_backup,
+)
 
 
 DEFAULT_STOCK_UNIVERSE = [
@@ -53,6 +61,8 @@ class AutoTradeConfig:
     rows: int = 260
     top_k: int = 4
     interval_seconds: int = 5
+    min_rebalance_interval_seconds: int = 900
+    min_trade_pct: float = 0.01
     fee_bps: float = 10.0
     slippage_bps: float = 5.0
     csv_path: str | None = None
@@ -60,11 +70,34 @@ class AutoTradeConfig:
     risk: RiskConfig = field(default_factory=RiskConfig.optimized_auto_default)
 
     def __post_init__(self) -> None:
-        symbols = stock_symbols(self.symbols)
-        self.symbols = (symbols or list(DEFAULT_STOCK_UNIVERSE))[:MAX_AUTO_UNIVERSE]
+        self.source = str(self.source).strip().lower()
         if self.source == "ccxt":
             self.source = "yahoo"
+        if self.source not in {"synthetic", "csv", "yahoo", "auto"}:
+            raise ValueError(f"Unsupported auto-trader source: {self.source}")
+        self.initial_capital = float(self.initial_capital)
+        if not math.isfinite(self.initial_capital) or self.initial_capital <= 0:
+            raise ValueError("initial_capital must be finite and positive")
+        self.rows = int(self.rows)
+        if self.rows < 90:
+            raise ValueError("rows must be at least 90 for the auto-trader signals")
+        self.interval_seconds = max(2, int(self.interval_seconds))
+        self.fee_bps = float(self.fee_bps)
+        self.slippage_bps = float(self.slippage_bps)
+        if not math.isfinite(self.fee_bps) or self.fee_bps < 0:
+            raise ValueError("fee_bps must be finite and non-negative")
+        if not math.isfinite(self.slippage_bps) or self.slippage_bps < 0:
+            raise ValueError("slippage_bps must be finite and non-negative")
+        if not isinstance(self.risk, RiskConfig):
+            raise ValueError("risk must be a RiskConfig")
+        symbols = stock_symbols(self.symbols)
+        self.symbols = (symbols or list(DEFAULT_STOCK_UNIVERSE))[:MAX_AUTO_UNIVERSE]
         self.top_k = max(1, min(int(self.top_k or 1), len(self.symbols), MAX_AUTO_TOP_K))
+        self.min_rebalance_interval_seconds = max(0, int(self.min_rebalance_interval_seconds or 0))
+        self.min_trade_pct = float(self.min_trade_pct or 0.0)
+        if not math.isfinite(self.min_trade_pct):
+            raise ValueError("min_trade_pct must be finite")
+        self.min_trade_pct = clamp(self.min_trade_pct, 0.0, 0.10)
 
     @classmethod
     def from_payload(cls, payload: dict) -> "AutoTradeConfig":
@@ -80,6 +113,16 @@ class AutoTradeConfig:
             rows=int(payload.get("rows", 260)),
             top_k=max(1, int(payload.get("topK", payload.get("top_k", 4)))),
             interval_seconds=max(2, int(payload.get("intervalSeconds", payload.get("interval_seconds", 5)))),
+            min_rebalance_interval_seconds=max(
+                0,
+                int(
+                    payload.get(
+                        "minRebalanceIntervalSeconds",
+                        payload.get("min_rebalance_interval_seconds", 900),
+                    )
+                ),
+            ),
+            min_trade_pct=float(payload.get("minTradePct", payload.get("min_trade_pct", 0.01))),
             fee_bps=float(payload.get("feeBps", payload.get("fee_bps", 10.0))),
             slippage_bps=float(payload.get("slippageBps", payload.get("slippage_bps", 5.0))),
             csv_path=payload.get("csvPath") or payload.get("csv_path"),
@@ -101,6 +144,16 @@ class AutoTradeConfig:
                 drawdown_throttle_floor=float(
                     risk_payload.get("drawdown_throttle_floor", risk_default.drawdown_throttle_floor)
                 ),
+                target_portfolio_volatility=float(
+                    risk_payload.get("target_portfolio_volatility", risk_default.target_portfolio_volatility)
+                ),
+                correlation_threshold=float(
+                    risk_payload.get("correlation_threshold", risk_default.correlation_threshold)
+                ),
+                max_correlated_exposure=float(
+                    risk_payload.get("max_correlated_exposure", risk_default.max_correlated_exposure)
+                ),
+                risk_lookback=int(risk_payload.get("risk_lookback", risk_default.risk_lookback)),
             ),
         )
 
@@ -279,7 +332,13 @@ class NewsSignalProvider:
 
 
 class PaperAutoTrader:
-    def __init__(self, state_path: str | Path, config: AutoTradeConfig | None = None):
+    def __init__(
+        self,
+        state_path: str | Path,
+        config: AutoTradeConfig | None = None,
+        *,
+        load_state: bool = True,
+    ):
         self.state_path = Path(state_path)
         self.config = config or AutoTradeConfig()
         self.risk_manager = RiskManager(self.config.risk)
@@ -298,13 +357,18 @@ class PaperAutoTrader:
         self.last_prices: dict[str, float] = {}
         self.cycle_count = 0
         self.last_run_at: str | None = None
-        self.load()
+        self.last_rebalance_at: str | None = None
+        self.state_revision = 0
+        self.state_integrity_error = ""
+        if load_state:
+            self.load()
 
     def configure(self, config: AutoTradeConfig) -> None:
         with self.lock:
             if self.running:
                 raise RuntimeError("자동 연습 중에는 설정을 바꿀 수 없습니다. 먼저 정지하세요.")
             universe_changed = self.config.source != config.source or set(self.config.symbols) != set(config.symbols)
+            previous_risk_state = self.risk_manager.state
             self.config = config
             self.risk_manager = RiskManager(self.config.risk)
             if universe_changed:
@@ -317,12 +381,20 @@ class PaperAutoTrader:
                 self.last_prices = {}
                 self.cycle_count = 0
                 self.last_run_at = None
-            elif not self.positions and not self.trades:
+                self.last_rebalance_at = None
+            elif self.positions or self.trades or self.cycles:
+                self.risk_manager.state = previous_risk_state
+            else:
                 self.cash = config.initial_capital
             self.save()
 
     def start(self, config: AutoTradeConfig | None = None) -> dict:
         with self.lock:
+            if self.state_integrity_error:
+                raise RuntimeError(
+                    "Automatic trading state is not trustworthy. Reset or repair it before starting: "
+                    f"{self.state_integrity_error}"
+                )
             if config is not None:
                 self.configure(config)
             self.emergency_stop = False
@@ -333,6 +405,13 @@ class PaperAutoTrader:
                     self.run_once()
                 except Exception as exc:
                     self._record_cycle(f"문제 발생: {exc}", [])
+                    self.running = False
+                    self.stop_event.set()
+                    if isinstance(exc, StateStorageError) and not self.state_integrity_error:
+                        self._mark_state_integrity_failure(str(exc))
+                    if not self.state_integrity_error:
+                        self.save()
+                    raise RuntimeError(f"Initial automatic trading cycle failed: {exc}") from exc
                 self.thread = threading.Thread(target=self._loop, name="quantbot-paper-auto", daemon=True)
                 self.thread.start()
             return self.status()
@@ -363,7 +442,9 @@ class PaperAutoTrader:
             self.last_prices = {}
             self.cycle_count = 0
             self.last_run_at = None
-            self.save()
+            self.last_rebalance_at = None
+            self.state_integrity_error = ""
+            self.save(force=True)
             return self.status()
 
     def run_once(self) -> dict:
@@ -388,7 +469,7 @@ class PaperAutoTrader:
             self.market_regime = classify_market_regime(grouped)
             news_signals = self._news_signals(list(grouped))
             self.candidates = score_candidates(grouped, news_signals, self.market_regime)
-            targets = self._build_targets(self.candidates)
+            targets = self._build_targets(self.candidates, grouped)
             orders = self._rebalance(targets, latest_prices)
             selected = [item.symbol for item in self.candidates if item.target_weight > 0]
             note = f"{len(self.candidates)}개 종목 확인, {len(selected)}개 선택, {len(orders)}개 모의 주문"
@@ -421,10 +502,19 @@ class PaperAutoTrader:
                 "totalProfitPct": (equity / self.config.initial_capital - 1.0) if self.config.initial_capital else 0.0,
                 "cycleCount": self.cycle_count,
                 "lastRunAt": self.last_run_at,
+                "lastRebalanceAt": self.last_rebalance_at,
+                "stateRevision": self.state_revision,
+                "stateIntegrityError": self.state_integrity_error,
                 "nextRunAt": self._next_run_at(),
                 "lastNote": self.cycles[-1]["note"] if self.cycles else "",
                 "signalSummary": self._signal_summary(),
                 "marketRegime": asdict(self.market_regime),
+                "riskOverlay": {
+                    "estimatedPortfolioVolatility": self.risk_manager.state.estimated_portfolio_volatility,
+                    "portfolioVolatilityScale": self.risk_manager.state.portfolio_volatility_scale,
+                    "correlationCappedGroups": self.risk_manager.state.correlation_capped_groups,
+                },
+                "riskState": _serialize_risk_state(self.risk_manager),
                 "readiness": readiness,
                 "readinessReportPath": self._readiness_report_path().as_posix(),
                 "config": serialize_auto_config(self.config),
@@ -480,12 +570,18 @@ class PaperAutoTrader:
             }
 
     def load(self) -> None:
-        if not self.state_path.exists():
+        backup_path = self.state_path.with_name(f"{self.state_path.name}.bak")
+        if not self.state_path.exists() and not backup_path.exists():
             return
         try:
-            payload = json.loads(self.state_path.read_text(encoding="utf-8"))
-        except json.JSONDecodeError:
+            payload, recovered_from_backup = read_json_with_backup(
+                self.state_path,
+                validator=_validate_state_payload,
+            )
+        except StateStorageError as exc:
+            self._mark_state_integrity_failure(str(exc))
             return
+        self.state_revision = max(0, int(payload.get("stateRevision", 0) or 0))
         config_payload = payload.get("config")
         if config_payload:
             self.config = AutoTradeConfig.from_payload(config_payload)
@@ -502,6 +598,7 @@ class PaperAutoTrader:
         self.cycles = list(payload.get("cycles", []))
         self.cycle_count = int(payload.get("cycleCount", 0))
         self.last_run_at = payload.get("lastRunAt")
+        self.last_rebalance_at = payload.get("lastRebalanceAt")
         self.emergency_stop = bool(payload.get("emergencyStop", False))
         allowed_symbols = set(self.config.symbols)
         legacy_symbols = {trade.symbol for trade in self.trades} | set(self.positions)
@@ -514,11 +611,25 @@ class PaperAutoTrader:
             self.last_prices = {}
             self.cycle_count = 0
             self.last_run_at = None
+            self.last_rebalance_at = None
             self.emergency_stop = False
+            self.risk_manager.reset_state()
+        else:
+            _restore_risk_state(self.risk_manager, payload.get("riskState"), self)
+        persisted_error = str(payload.get("stateIntegrityError", "") or "")
+        if persisted_error:
+            self._mark_state_integrity_failure(persisted_error)
+        if recovered_from_backup:
+            self._mark_state_integrity_failure(
+                f"Primary state was unreadable; recovered revision {self.state_revision} from backup."
+            )
 
-    def save(self) -> None:
+    def save(self, *, force: bool = False) -> None:
         self.state_path.parent.mkdir(parents=True, exist_ok=True)
+        next_revision = self.state_revision + 1
         payload = {
+            "stateRevision": next_revision,
+            "stateIntegrityError": self.state_integrity_error,
             "config": serialize_auto_config(self.config),
             "cash": self.cash,
             "positions": {
@@ -530,9 +641,32 @@ class PaperAutoTrader:
             "cycles": self.cycles[-100:],
             "cycleCount": self.cycle_count,
             "lastRunAt": self.last_run_at,
+            "lastRebalanceAt": self.last_rebalance_at,
             "emergencyStop": self.emergency_stop,
+            "riskState": _serialize_risk_state(self.risk_manager),
         }
-        self.state_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        try:
+            payload["stateChecksum"] = json_payload_checksum(payload)
+            _validate_state_payload(payload)
+            with exclusive_state_lock(self.state_path):
+                if self.state_path.exists() and not force:
+                    disk_payload = read_json_object(self.state_path)
+                    _validate_state_payload(disk_payload)
+                    disk_revision = max(0, int(disk_payload.get("stateRevision", 0) or 0))
+                    if disk_revision != self.state_revision:
+                        raise StateStorageError(
+                            "Concurrent state update detected: "
+                            f"loaded revision {self.state_revision}, disk revision {disk_revision}."
+                        )
+                atomic_write_json(self.state_path, payload, keep_backup=not force)
+        except (StateStorageError, TypeError, ValueError) as exc:
+            if isinstance(exc, StateStorageError):
+                self._mark_state_integrity_failure(str(exc))
+                raise
+            error = StateStorageError(str(exc))
+            self._mark_state_integrity_failure(str(error))
+            raise error from exc
+        self.state_revision = next_revision
 
     def _readiness_report(self, equity: float | None = None, latest_report_path: str | None = None) -> dict:
         report_path = self._readiness_report_path()
@@ -558,7 +692,13 @@ class PaperAutoTrader:
         path = self._readiness_report_path()
         path.parent.mkdir(parents=True, exist_ok=True)
         payload = self._readiness_report(latest_report_path=path.as_posix())
-        path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        atomic_write_json(path, payload, keep_backup=False)
+
+    def _mark_state_integrity_failure(self, message: str) -> None:
+        self.state_integrity_error = message
+        self.emergency_stop = True
+        self.risk_manager.state.kill_switch_active = True
+        self.risk_manager.state.reason = f"state integrity failure: {message}"
 
     def _readiness_report_path(self) -> Path:
         return self.state_path.parent / "auto_readiness_latest.json"
@@ -567,16 +707,27 @@ class PaperAutoTrader:
         return datetime.now(tz=UTC)
 
     def _loop(self) -> None:
-        while not self.stop_event.wait(self.config.interval_seconds):
-            try:
-                self.run_once()
-            except Exception as exc:
-                with self.lock:
-                    self._record_cycle(f"문제 발생: {exc}", [])
-                    self.save()
-        with self.lock:
-            self.running = False
-            self.save()
+        try:
+            while not self.stop_event.wait(self.config.interval_seconds):
+                try:
+                    self.run_once()
+                except Exception as exc:
+                    with self.lock:
+                        self._record_cycle(f"문제 발생: {exc}", [])
+                        try:
+                            self.save()
+                        except StateStorageError:
+                            self.stop_event.set()
+                            break
+        finally:
+            with self.lock:
+                self.running = False
+                self.thread = None
+                if not self.state_integrity_error:
+                    try:
+                        self.save()
+                    except StateStorageError:
+                        pass
 
     def _fetch_bars(self) -> list[Bar]:
         rows = self.config.rows + self.cycle_count if self.config.source == "synthetic" else self.config.rows
@@ -602,7 +753,11 @@ class PaperAutoTrader:
             return {symbol: NewsSignal(symbol=symbol, source="news-disabled") for symbol in symbols}
         return self.news_provider.for_symbols(symbols)
 
-    def _build_targets(self, candidates: list[CandidateScore]) -> dict[str, float]:
+    def _build_targets(
+        self,
+        candidates: list[CandidateScore],
+        grouped: dict[str, list[Bar]] | None = None,
+    ) -> dict[str, float]:
         score_floor = 60.0 if self.market_regime.risk_on else 66.0
         selected = [
             item
@@ -627,7 +782,14 @@ class PaperAutoTrader:
             prices=self.last_prices,
         )
         vol_map = {item.symbol: item.volatility for item in candidates}
-        targets = self.risk_manager.filter_targets(raw_targets, self.positions, snapshot, vol_map)
+        return_history = dated_returns_from_bars(grouped or {})
+        targets = self.risk_manager.filter_targets(
+            raw_targets,
+            self.positions,
+            snapshot,
+            vol_map,
+            return_history,
+        )
         for item in candidates:
             item.target_weight = targets.get(item.symbol, 0.0)
         return targets
@@ -641,16 +803,16 @@ class PaperAutoTrader:
                 continue
             if self.config.risk.stop_loss_pct > 0 and price <= position.avg_price * (1.0 - self.config.risk.stop_loss_pct):
                 targets[symbol] = 0.0
-            elif (
-                self.config.risk.take_profit_pct > 0
-                and price >= position.avg_price * (1.0 + self.config.risk.take_profit_pct)
-                and targets.get(symbol, 0.0) <= 0.0
+            elif self.config.risk.take_profit_pct > 0 and price >= position.avg_price * (
+                1.0 + self.config.risk.take_profit_pct
             ):
                 targets[symbol] = 0.0
 
     def _rebalance(self, targets: dict[str, float], prices: dict[str, float]) -> list[Trade]:
         orders = []
         equity = self._equity(prices)
+        now = self._clock_now()
+        cooldown_active = self._rebalance_cooldown_active(now)
         for symbol, target_weight in sorted(targets.items()):
             price = prices.get(symbol)
             if price is None or price <= 0:
@@ -659,9 +821,12 @@ class PaperAutoTrader:
             current_value = position.market_value(price)
             target_value = equity * target_weight
             delta_value = target_value - current_value
-            if abs(delta_value) < max(2.0, equity * 0.002):
+            full_exit = target_weight <= 1e-12 and current_value > 0
+            if not full_exit and abs(delta_value) < max(2.0, equity * self.config.min_trade_pct):
                 continue
             side = OrderSide.BUY if delta_value > 0 else OrderSide.SELL
+            if side == OrderSide.BUY and cooldown_active:
+                continue
             execution_price = self._execution_price(price, side)
             quantity = abs(delta_value) / execution_price
             notional = quantity * execution_price
@@ -680,6 +845,8 @@ class PaperAutoTrader:
                 self.cash -= notional + fee
             else:
                 quantity = min(quantity, max(0.0, position.quantity))
+                if quantity <= 0:
+                    continue
                 notional = quantity * execution_price
                 fee = notional * self.config.fee_bps / 10_000.0
                 position.quantity -= quantity
@@ -688,7 +855,7 @@ class PaperAutoTrader:
                     position.quantity = 0.0
                     position.avg_price = 0.0
             trade = Trade(
-                timestamp=self._clock_now(),
+                timestamp=now,
                 symbol=symbol,
                 side=side,
                 quantity=quantity,
@@ -699,7 +866,21 @@ class PaperAutoTrader:
             )
             self.trades.append(trade)
             orders.append(trade)
+        if orders:
+            self.last_rebalance_at = now.isoformat()
         return orders
+
+    def _rebalance_cooldown_active(self, now: datetime) -> bool:
+        minimum_seconds = max(0, self.config.min_rebalance_interval_seconds)
+        if minimum_seconds <= 0 or not self.last_rebalance_at:
+            return False
+        try:
+            previous = datetime.fromisoformat(self.last_rebalance_at.replace("Z", "+00:00"))
+        except ValueError:
+            return False
+        if previous.tzinfo is None:
+            previous = previous.replace(tzinfo=UTC)
+        return (now.astimezone(UTC) - previous.astimezone(UTC)).total_seconds() < minimum_seconds
 
     def _trade_reason(self, side: OrderSide, position: Position, quantity: float, target_weight: float, price: float) -> str:
         if side == OrderSide.BUY:
@@ -1291,6 +1472,156 @@ def stock_symbols(symbols: list[str] | tuple[str, ...] | str | None) -> list[str
     return normalized
 
 
+def _validate_state_payload(payload: dict) -> None:
+    expected_checksum = str(payload.get("stateChecksum", ""))
+    if len(expected_checksum) != 64 or not hmac.compare_digest(
+        expected_checksum,
+        json_payload_checksum(payload),
+    ):
+        raise StateStorageError("state checksum is missing or invalid")
+    revision = payload.get("stateRevision")
+    if isinstance(revision, bool) or not isinstance(revision, int) or revision < 0:
+        raise StateStorageError("stateRevision must be a non-negative integer")
+    if not isinstance(payload.get("config"), dict):
+        raise StateStorageError("config must be a JSON object")
+    cash = _finite_number(payload.get("cash"), "cash")
+    if cash < -1e-6:
+        raise StateStorageError("cash must not be negative")
+    positions = payload.get("positions")
+    if not isinstance(positions, dict):
+        raise StateStorageError("positions must be a JSON object")
+    for symbol, row in positions.items():
+        if not isinstance(symbol, str) or not symbol or not isinstance(row, dict):
+            raise StateStorageError("every position must have a non-empty symbol and object payload")
+        quantity = _finite_number(row.get("quantity"), f"positions.{symbol}.quantity")
+        average_price = _finite_number(row.get("avgPrice"), f"positions.{symbol}.avgPrice")
+        if quantity < 0 or average_price < 0:
+            raise StateStorageError("position quantity and average price must not be negative")
+    prices = payload.get("lastPrices")
+    if not isinstance(prices, dict):
+        raise StateStorageError("lastPrices must be a JSON object")
+    for symbol, value in prices.items():
+        if _finite_number(value, f"lastPrices.{symbol}") <= 0:
+            raise StateStorageError("last prices must be positive")
+    trades = payload.get("trades")
+    cycles = payload.get("cycles")
+    if not isinstance(trades, list) or not isinstance(cycles, list):
+        raise StateStorageError("trades and cycles must be JSON arrays")
+    for index, row in enumerate(trades):
+        if not isinstance(row, dict):
+            raise StateStorageError(f"trades.{index} must be a JSON object")
+        for field_name in ("quantity", "price", "fee"):
+            if _finite_number(row.get(field_name), f"trades.{index}.{field_name}") < 0:
+                raise StateStorageError(f"trades.{index}.{field_name} must not be negative")
+    for index, row in enumerate(cycles):
+        if not isinstance(row, dict):
+            raise StateStorageError(f"cycles.{index} must be a JSON object")
+        if "equity" in row and _finite_number(row.get("equity"), f"cycles.{index}.equity") <= 0:
+            raise StateStorageError(f"cycles.{index}.equity must be positive")
+
+
+def _finite_number(value: object, field_name: str) -> float:
+    try:
+        number = float(value)
+    except (TypeError, ValueError) as exc:
+        raise StateStorageError(f"{field_name} must be numeric") from exc
+    if not math.isfinite(number):
+        raise StateStorageError(f"{field_name} must be finite")
+    return number
+
+
+def _serialize_risk_state(risk_manager: RiskManager) -> dict:
+    state = risk_manager.state
+    return {
+        "highWatermark": state.high_watermark,
+        "currentDay": state.current_day.isoformat() if state.current_day else None,
+        "dayStartEquity": state.day_start_equity,
+        "killSwitchActive": state.kill_switch_active,
+        "reason": state.reason,
+        "estimatedPortfolioVolatility": state.estimated_portfolio_volatility,
+        "portfolioVolatilityScale": state.portfolio_volatility_scale,
+        "correlationCappedGroups": state.correlation_capped_groups,
+    }
+
+
+def _restore_risk_state(
+    risk_manager: RiskManager,
+    payload: object,
+    trader: PaperAutoTrader,
+) -> None:
+    state_payload = payload if isinstance(payload, dict) else {}
+    current_equity = trader._equity(trader.last_prices)
+    observed_equities = [
+        float(cycle.get("equity", 0.0) or 0.0)
+        for cycle in trader.cycles
+        if isinstance(cycle, dict) and _is_positive_finite(cycle.get("equity"))
+    ]
+    observed_high = max([trader.config.initial_capital, current_equity, *observed_equities])
+    saved_high = _nonnegative_finite(state_payload.get("highWatermark"), observed_high)
+    state = risk_manager.state
+    state.high_watermark = max(observed_high, saved_high)
+
+    current_day = state_payload.get("currentDay")
+    if isinstance(current_day, str):
+        try:
+            state.current_day = date.fromisoformat(current_day)
+        except ValueError:
+            state.current_day = None
+    if state.current_day is None and trader.last_run_at:
+        try:
+            state.current_day = datetime.fromisoformat(trader.last_run_at.replace("Z", "+00:00")).date()
+        except ValueError:
+            pass
+
+    default_day_start = current_equity
+    if state.current_day:
+        same_day_equities = []
+        for cycle in trader.cycles:
+            if not isinstance(cycle, dict) or not _is_positive_finite(cycle.get("equity")):
+                continue
+            try:
+                cycle_day = datetime.fromisoformat(str(cycle.get("timestamp", "")).replace("Z", "+00:00")).date()
+            except ValueError:
+                continue
+            if cycle_day == state.current_day:
+                same_day_equities.append(float(cycle["equity"]))
+        if same_day_equities:
+            default_day_start = same_day_equities[0]
+    state.day_start_equity = _nonnegative_finite(state_payload.get("dayStartEquity"), default_day_start)
+    state.kill_switch_active = bool(state_payload.get("killSwitchActive", False))
+    state.reason = str(state_payload.get("reason", ""))
+    state.estimated_portfolio_volatility = _nonnegative_finite(
+        state_payload.get("estimatedPortfolioVolatility"),
+        0.0,
+    )
+    state.portfolio_volatility_scale = _nonnegative_finite(
+        state_payload.get("portfolioVolatilityScale"),
+        1.0,
+    )
+    groups = state_payload.get("correlationCappedGroups", [])
+    state.correlation_capped_groups = [
+        [str(symbol) for symbol in group if str(symbol)]
+        for group in groups
+        if isinstance(group, list)
+    ] if isinstance(groups, list) else []
+
+
+def _is_positive_finite(value: object) -> bool:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return False
+    return math.isfinite(number) and number > 0
+
+
+def _nonnegative_finite(value: object, default: float) -> float:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return max(0.0, float(default))
+    return number if math.isfinite(number) and number >= 0 else max(0.0, float(default))
+
+
 def serialize_auto_config(config: AutoTradeConfig) -> dict:
     return {
         "source": config.source,
@@ -1299,6 +1630,8 @@ def serialize_auto_config(config: AutoTradeConfig) -> dict:
         "rows": config.rows,
         "topK": config.top_k,
         "intervalSeconds": config.interval_seconds,
+        "minRebalanceIntervalSeconds": config.min_rebalance_interval_seconds,
+        "minTradePct": config.min_trade_pct,
         "feeBps": config.fee_bps,
         "slippageBps": config.slippage_bps,
         "csvPath": config.csv_path,
