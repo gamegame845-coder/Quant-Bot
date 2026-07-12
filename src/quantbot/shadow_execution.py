@@ -7,6 +7,7 @@ from dataclasses import asdict, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from quantbot.auto_trader import (
     AutoTradeConfig,
@@ -23,7 +24,7 @@ from quantbot.execution.policy import ExecutionPolicy, OrderRequest
 from quantbot.execution.toss_market_data import TossMarketDataClient, TossMarketSnapshot
 from quantbot.models import Bar, Position, Trade
 from quantbot.risk import RiskManager
-from quantbot.storage import atomic_write_json
+from quantbot.storage import atomic_write_json, exclusive_state_lock
 from quantbot.strategy_version import SHADOW_STRATEGY_VERSION
 
 
@@ -66,6 +67,26 @@ def build_shadow_execution_report(
     return report
 
 
+def update_shadow_execution_summary(
+    summary_path: str | Path,
+    report: dict[str, Any],
+    *,
+    report_path: str | Path | None = None,
+) -> bool:
+    path = Path(summary_path)
+    with exclusive_state_lock(path):
+        summary = json.loads(path.read_text(encoding="utf-8-sig"))
+        current = summary.get("shadowExecution", {})
+        if isinstance(current, dict) and _prefer_existing_summary_report(current, report):
+            return False
+        projection = dict(report)
+        if report_path is not None:
+            projection["report"] = str(Path(report_path)).replace("\\", "/")
+        summary["shadowExecution"] = projection
+        atomic_write_json(path, summary)
+    return True
+
+
 def _build_shadow_execution_report_once(
     config: AutoTradeConfig,
     *,
@@ -92,6 +113,7 @@ def _build_shadow_execution_report_once(
     targets = trader._build_targets(trader.candidates, grouped)
     pre_trade_state = _capture_shadow_state(trader)
     paper_orders = trader._rebalance(targets, latest_prices)
+    executable_orders, non_executable_orders = _normalize_toss_trades(paper_orders)
     execution_policy = policy or ExecutionPolicy()
     candidate_map = {candidate.symbol: candidate for candidate in trader.candidates}
     latest_bar_map = {symbol: values[-1] for symbol, values in grouped.items() if values}
@@ -111,7 +133,7 @@ def _build_shadow_execution_report_once(
             candidate_map,
             market_snapshot,
         )
-        for trade in paper_orders
+        for trade in executable_orders
     ]
     approved_count = sum(1 for row in reviewed_orders if row["policyApproved"])
     blocked_count = len(reviewed_orders) - approved_count
@@ -131,7 +153,7 @@ def _build_shadow_execution_report_once(
     execution_id = _shadow_execution_id(review_time, strategy_fingerprint, universe_fingerprint)
     approved_trades = [
         trade
-        for trade, reviewed in zip(paper_orders, reviewed_orders, strict=True)
+        for trade, reviewed in zip(executable_orders, reviewed_orders, strict=True)
         if reviewed.get("policyApproved") and reviewed.get("dryRunOrderPayload", {}).get("ready")
     ]
     stateful_lifecycle_ready = stateful and realtime_ready
@@ -185,7 +207,10 @@ def _build_shadow_execution_report_once(
         "selectedSymbols": [
             candidate.symbol for candidate in trader.candidates if candidate.target_weight > 0
         ],
+        "plannedOrderCount": len(paper_orders),
         "intendedOrderCount": len(reviewed_orders),
+        "nonExecutableOrderCount": len(non_executable_orders),
+        "nonExecutableOrders": non_executable_orders,
         "approvedCount": approved_count,
         "blockedCount": blocked_count,
         "dryRunOrderPayloadReady": payload_blocked_count == 0,
@@ -195,7 +220,7 @@ def _build_shadow_execution_report_once(
         "shadowReady": bool(reviewed_orders) and blocked_count == 0 and payload_blocked_count == 0,
         "policy": asdict(execution_policy.config),
         "orders": reviewed_orders,
-        "notes": _notes(reviewed_orders),
+        "notes": _notes(reviewed_orders, non_executable_orders),
     }
     return report
 
@@ -319,6 +344,42 @@ def _scoped_state_path(state_path: str | Path, symbols: list[str]) -> Path:
     return path.with_name(f"{path.stem}_{market}_{universe}{path.suffix}")
 
 
+def _normalize_toss_trades(trades: list[Trade]) -> tuple[list[Trade], list[dict[str, Any]]]:
+    executable: list[Trade] = []
+    skipped: list[dict[str, Any]] = []
+    for trade in trades:
+        if not math.isfinite(trade.quantity) or trade.quantity <= 0:
+            skipped.append(
+                {
+                    "symbol": trade.symbol,
+                    "side": trade.side.value,
+                    "requestedQuantity": trade.quantity,
+                    "reason": "invalid_quantity",
+                }
+            )
+            continue
+        whole_quantity = math.floor(trade.quantity)
+        if whole_quantity <= 0:
+            skipped.append(
+                {
+                    "symbol": trade.symbol,
+                    "side": trade.side.value,
+                    "requestedQuantity": trade.quantity,
+                    "reason": "quantity_below_one_whole_share",
+                }
+            )
+            continue
+        scale = whole_quantity / trade.quantity
+        executable.append(
+            replace(
+                trade,
+                quantity=float(whole_quantity),
+                fee=trade.fee * scale,
+            )
+        )
+    return executable, skipped
+
+
 def _review_trade(
     trade: Trade,
     policy: ExecutionPolicy,
@@ -346,7 +407,7 @@ def _review_trade(
             quantity=trade.quantity,
             reference_price=reference_price,
             reason=trade.reason,
-            now=now,
+            now=_bounded_policy_review_time(now, price_updated_at),
             price_updated_at=price_updated_at,
             previous_close=previous_close_map.get(trade.symbol),
             news_score=candidate.news_score if candidate else None,
@@ -443,9 +504,18 @@ def _shadow_client_order_id(moment: datetime, trade: Trade) -> str:
     return f"qb_{hashlib.sha256(raw.encode('utf-8')).hexdigest()[:30]}"
 
 
-def _notes(rows: list[dict[str, Any]]) -> list[str]:
+def _notes(rows: list[dict[str, Any]], non_executable_orders: list[dict[str, Any]] | None = None) -> list[str]:
+    skipped_count = len(non_executable_orders or [])
+    skipped_note = (
+        f"Skipped {skipped_count} paper target(s) below Toss whole-share execution size."
+        if skipped_count
+        else None
+    )
     if not rows:
-        return ["No current auto-trader orders were generated; keep monitoring in paper mode."]
+        notes = ["No executable current auto-trader orders were generated; keep monitoring in paper mode."]
+        if skipped_note:
+            notes.append(skipped_note)
+        return notes
     payload_blockers = sorted(
         {
             row.get("dryRunOrderPayload", {}).get("reason")
@@ -455,25 +525,88 @@ def _notes(rows: list[dict[str, Any]]) -> list[str]:
     )
     payload_blockers = [reason for reason in payload_blockers if reason]
     if payload_blockers:
-        return [
+        notes = [
             "Shadow execution remains blocked until dry-run Toss order payload issues are resolved: "
             + ", ".join(payload_blockers)
             + "."
         ]
+        if skipped_note:
+            notes.append(skipped_note)
+        return notes
     blockers = sorted({row["blockReason"] for row in rows if row.get("blockReason")})
     if not blockers:
-        return ["All current paper orders passed protected-limit execution policy review."]
-    return [
+        notes = ["All current executable paper orders passed protected-limit execution policy review."]
+        if skipped_note:
+            notes.append(skipped_note)
+        return notes
+    notes = [
         "Shadow execution remains blocked until these policy issues are resolved: "
         + ", ".join(blockers)
         + "."
     ]
+    if skipped_note:
+        notes.append(skipped_note)
+    return notes
 
 
 def _aware(moment: datetime) -> datetime:
     if moment.tzinfo is None:
         return moment.replace(tzinfo=UTC)
     return moment
+
+
+def _bounded_policy_review_time(now: datetime, price_updated_at: datetime | None) -> datetime:
+    if price_updated_at is None:
+        return now
+    skew_seconds = (_aware(price_updated_at).astimezone(UTC) - _aware(now).astimezone(UTC)).total_seconds()
+    if 0 < skew_seconds <= 30:
+        return price_updated_at
+    return now
+
+
+def _prefer_existing_summary_report(current: dict[str, Any], candidate: dict[str, Any]) -> bool:
+    try:
+        current_at = datetime.fromisoformat(str(current.get("generatedAt", "")).replace("Z", "+00:00"))
+        candidate_at = datetime.fromisoformat(str(candidate.get("generatedAt", "")).replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    current_at = _aware(current_at)
+    candidate_at = _aware(candidate_at)
+    if current_at.astimezone(UTC) > candidate_at.astimezone(UTC):
+        return True
+    if _summary_session_key(current, current_at) != _summary_session_key(candidate, candidate_at):
+        return False
+    return _summary_report_quality(current, current_at) > _summary_report_quality(candidate, candidate_at)
+
+
+def _summary_session_key(report: dict[str, Any], generated_at: datetime) -> tuple[str, str]:
+    symbols = [str(symbol).upper() for symbol in report.get("symbols", [])]
+    korea = any(symbol.endswith((".KS", ".KQ")) for symbol in symbols)
+    market = "korea_stocks" if korea else "us_stocks"
+    timezone = ZoneInfo("Asia/Seoul" if korea else "America/New_York")
+    return market, generated_at.astimezone(timezone).date().isoformat()
+
+
+def _summary_report_quality(report: dict[str, Any], generated_at: datetime) -> tuple[int, int, int, int, datetime]:
+    fully_safe = (
+        bool(report.get("noMoneyMode"))
+        and report.get("orderApiCalled") is False
+        and report.get("brokerCalled") is False
+        and bool(report.get("realtimeDataReady"))
+        and bool(report.get("dryRunOrderPayloadReady"))
+        and int(report.get("blockedCount", 0) or 0) == 0
+    )
+    valid_orders = (
+        int(report.get("approvedCount", 0) or 0) > 0
+        and int(report.get("dryRunOrderPayloadCount", 0) or 0) == int(report.get("approvedCount", 0) or 0)
+    )
+    return (
+        int(fully_safe),
+        int(bool(report.get("statefulLifecycleReady"))),
+        int(valid_orders),
+        int(not bool(report.get("fallbackUsed"))),
+        generated_at.astimezone(UTC),
+    )
 
 
 def _dry_run_order_payload_preview(

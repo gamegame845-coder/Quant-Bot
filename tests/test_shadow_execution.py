@@ -1,16 +1,98 @@
 import unittest
+import json
+import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 
 from quantbot.auto_trader import AutoTradeConfig, PaperAutoTrader
 from quantbot.execution import ExecutionPolicy, MarketPrice, OrderBook, OrderBookLevel, TossMarketSnapshot
 from quantbot.execution.policy import ExecutionPolicyConfig
-from quantbot.shadow_execution import build_shadow_execution_report
+from quantbot.shadow_execution import (
+    _normalize_toss_trades,
+    build_shadow_execution_report,
+    update_shadow_execution_summary,
+)
 from quantbot.strategy_version import SHADOW_STRATEGY_VERSION
-from quantbot.models import Position
+from quantbot.models import OrderSide, Position, Trade
 
 
 class ShadowExecutionTests(unittest.TestCase):
+    def test_latest_shadow_report_updates_summary_atomically(self):
+        with tempfile.TemporaryDirectory() as directory:
+            summary_path = Path(directory) / "summary.json"
+            summary_path.write_text(json.dumps({"shadowExecution": {"generatedAt": "2026-07-10T13:00:00+00:00"}}))
+            report = {
+                "kind": "shadow_execution_validation",
+                "generatedAt": "2026-07-10T14:00:00+00:00",
+                "orderApiCalled": False,
+                "brokerCalled": False,
+            }
+
+            updated = update_shadow_execution_summary(
+                summary_path,
+                report,
+                report_path="reports/shadow_v5.json",
+            )
+            summary = json.loads(summary_path.read_text(encoding="utf-8"))
+
+            self.assertTrue(updated)
+            self.assertEqual(summary["shadowExecution"]["generatedAt"], report["generatedAt"])
+            self.assertEqual(summary["shadowExecution"]["report"], "reports/shadow_v5.json")
+
+    def test_same_day_safer_shadow_report_is_not_replaced_by_later_failure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            summary_path = Path(directory) / "summary.json"
+            current = {
+                "generatedAt": "2026-07-10T14:00:00+00:00",
+                "symbols": ["QQQ", "XLK"],
+                "noMoneyMode": True,
+                "orderApiCalled": False,
+                "brokerCalled": False,
+                "realtimeDataReady": True,
+                "dryRunOrderPayloadReady": True,
+                "approvedCount": 1,
+                "blockedCount": 0,
+                "dryRunOrderPayloadCount": 1,
+                "statefulLifecycleReady": True,
+                "fallbackUsed": False,
+            }
+            summary_path.write_text(json.dumps({"shadowExecution": current}))
+            later_failure = {
+                **current,
+                "generatedAt": "2026-07-10T14:30:00+00:00",
+                "approvedCount": 0,
+                "blockedCount": 1,
+                "dryRunOrderPayloadCount": 0,
+                "statefulLifecycleReady": False,
+                "fallbackUsed": True,
+            }
+
+            updated = update_shadow_execution_summary(summary_path, later_failure)
+            summary = json.loads(summary_path.read_text(encoding="utf-8"))
+
+            self.assertFalse(updated)
+            self.assertEqual(summary["shadowExecution"]["generatedAt"], current["generatedAt"])
+
+    def test_toss_trade_normalization_skips_sub_share_and_matches_payload_quantity(self):
+        now = datetime(2026, 7, 10, 14, 0, tzinfo=UTC)
+        trades = [
+            Trade(now, "AAPL", OrderSide.BUY, 0.75, 300.0, 0.225, 0.1, "entry_long"),
+            Trade(now, "XLK", OrderSide.BUY, 1.35, 185.0, 0.24975, 0.1, "entry_long"),
+        ]
+
+        executable, skipped = _normalize_toss_trades(trades)
+
+        self.assertEqual(len(executable), 1)
+        self.assertEqual(executable[0].symbol, "XLK")
+        self.assertEqual(executable[0].quantity, 1.0)
+        self.assertAlmostEqual(executable[0].fee, 0.185)
+        self.assertEqual(skipped, [{
+            "symbol": "AAPL",
+            "side": "buy",
+            "requestedQuantity": 0.75,
+            "reason": "quantity_below_one_whole_share",
+        }])
+
     def test_shadow_execution_reviews_orders_without_order_api(self):
         state_path = Path("reports/test_shadow_execution_state.json")
         report_path = Path("reports/test_shadow_execution_report.json")
@@ -60,6 +142,32 @@ class ShadowExecutionTests(unittest.TestCase):
 
     def test_shadow_execution_auto_fallback_excludes_rate_limited_orderbook_symbol(self):
         state_path = Path("reports/test_shadow_fallback_state.json")
+        state_path.unlink(missing_ok=True)
+
+    def test_small_provider_clock_skew_does_not_block_policy_review(self):
+        state_path = Path("reports/test_shadow_clock_skew_state.json")
+        state_path.unlink(missing_ok=True)
+        now = datetime(2026, 6, 16, 14, 0, tzinfo=UTC)
+        report = build_shadow_execution_report(
+            AutoTradeConfig(
+                source="synthetic",
+                symbols=["AAPL", "MSFT", "NVDA"],
+                rows=160,
+                top_k=2,
+                use_news=False,
+            ),
+            state_path=state_path,
+            policy=ExecutionPolicy(
+                ExecutionPolicyConfig(
+                    block_outside_regular_hours=False,
+                    max_price_age_seconds=10**9,
+                )
+            ),
+            market_data_client=FutureSkewMarketDataClient(now),
+            now=now,
+        )
+
+        self.assertNotIn("price timestamp is in the future", [order["blockReason"] for order in report["orders"]])
         state_path.unlink(missing_ok=True)
         client = FailingThenCleanMarketDataClient()
         policy = ExecutionPolicy(
@@ -178,6 +286,29 @@ class CleanMarketDataClient:
 
     def snapshot(self, symbols):
         timestamp = datetime(2026, 6, 16, 14, 0, tzinfo=UTC)
+        return TossMarketSnapshot(
+            prices={symbol: MarketPrice(symbol=symbol, price=100.0, timestamp=timestamp) for symbol in symbols},
+            orderbooks={
+                symbol: OrderBook(
+                    symbol=symbol,
+                    bids=[OrderBookLevel(price=99.9, quantity=10)],
+                    asks=[OrderBookLevel(price=100.1, quantity=10)],
+                )
+                for symbol in symbols
+            },
+            errors=[],
+        )
+
+
+class FutureSkewMarketDataClient:
+    def __init__(self, now):
+        self.now = now
+
+    def configured(self):
+        return True
+
+    def snapshot(self, symbols):
+        timestamp = self.now.replace(second=10)
         return TossMarketSnapshot(
             prices={symbol: MarketPrice(symbol=symbol, price=100.0, timestamp=timestamp) for symbol in symbols},
             orderbooks={

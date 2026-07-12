@@ -1,4 +1,6 @@
 import unittest
+import json
+import tempfile
 from pathlib import Path
 
 from quantbot.execution import (
@@ -7,8 +9,10 @@ from quantbot.execution import (
     OrderLifecycleSimulator,
     build_lifecycle_validation_report,
     reconcile_positions,
+    update_lifecycle_validation_summary,
 )
 from quantbot.models import OrderSide
+from quantbot.storage import StateStorageError
 
 
 class OrderLifecycleTests(unittest.TestCase):
@@ -37,6 +41,9 @@ class OrderLifecycleTests(unittest.TestCase):
         self.assertFalse(report["orderApiCalled"])
         self.assertTrue(path.exists())
         self.assertTrue(all(check["passed"] for check in report["checks"]))
+        self.assertTrue(report["restartRecovery"]["protectiveExitRecoveryConfirmed"])
+        self.assertTrue(report["restartRecovery"]["accountPositionReconciliationConfirmed"])
+        self.assertTrue(report["restartRecovery"]["idempotentOrderRecoveryConfirmed"])
         path.unlink(missing_ok=True)
 
     def test_client_order_and_fill_ids_are_idempotent(self):
@@ -108,6 +115,78 @@ class OrderLifecycleTests(unittest.TestCase):
             simulator.apply_fill(order.order_id, FillEvent(float("nan"), 100))
         with self.assertRaises(ValueError):
             reconcile_positions({"AAPL": float("nan")}, {"AAPL": 1.0})
+
+    def test_restart_state_preserves_protection_and_rejects_tampering(self):
+        simulator = OrderLifecycleSimulator()
+        entry = simulator.submit_limit("AAPL", OrderSide.BUY, 2, 100, client_order_id="entry")
+        simulator.apply_fill(entry.order_id, FillEvent(2, 100, fill_id="entry-fill"))
+        protective = simulator.submit_limit(
+            "AAPL",
+            OrderSide.SELL,
+            2,
+            95,
+            client_order_id="exit",
+            protective_for_order_id=entry.order_id,
+        )
+
+        restored = OrderLifecycleSimulator.from_state(simulator.to_state())
+
+        self.assertEqual(restored.orders[protective.order_id].protective_for_order_id, entry.order_id)
+        duplicate = restored.submit_limit(
+            "AAPL",
+            OrderSide.SELL,
+            2,
+            95,
+            client_order_id="exit",
+            protective_for_order_id=entry.order_id,
+        )
+        self.assertEqual(duplicate.order_id, protective.order_id)
+        tampered = json.loads(json.dumps(simulator.to_state()))
+        tampered["orders"][0]["quantity"] = 3
+        with self.assertRaises(StateStorageError):
+            OrderLifecycleSimulator.from_state(tampered)
+
+    def test_protective_order_fails_closed_for_invalid_coverage(self):
+        simulator = OrderLifecycleSimulator()
+        entry = simulator.submit_limit("AAPL", OrderSide.BUY, 2, 100)
+        with self.assertRaises(ValueError):
+            simulator.submit_limit(
+                "AAPL", OrderSide.SELL, 2, 95, protective_for_order_id=entry.order_id
+            )
+        simulator.apply_fill(entry.order_id, FillEvent(1, 100))
+        with self.assertRaises(ValueError):
+            simulator.submit_limit(
+                "AAPL", OrderSide.SELL, 2, 95, protective_for_order_id=entry.order_id
+            )
+        with self.assertRaises(ValueError):
+            simulator.submit_limit(
+                "AAPL", OrderSide.BUY, 1, 95, protective_for_order_id=entry.order_id
+            )
+
+    def test_lifecycle_report_updates_contract_recovery_evidence_atomically(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            summary_path = root / "summary.json"
+            summary_path.write_text(
+                json.dumps({"tossOrderContractAudit": {"orderCreatePathPresent": True}}),
+                encoding="utf-8",
+            )
+            report = build_lifecycle_validation_report()
+
+            summary = update_lifecycle_validation_summary(
+                summary_path,
+                report,
+                report_path="reports/order_lifecycle_validation_latest.json",
+            )
+
+            audit = summary["tossOrderContractAudit"]
+            self.assertTrue(audit["orderCreatePathPresent"])
+            self.assertTrue(audit["protectiveExitRecoveryConfirmed"])
+            self.assertTrue(audit["accountPositionReconciliationConfirmed"])
+            self.assertTrue(audit["idempotentOrderRecoveryConfirmed"])
+            self.assertFalse(audit["recoveryAuditOrderApiCalled"])
+            self.assertEqual(audit["recoveryAuditEvidenceClass"], "no_money_restart_simulation")
+            self.assertTrue(summary["orderLifecycleValidation"]["passed"])
 
 
 if __name__ == "__main__":

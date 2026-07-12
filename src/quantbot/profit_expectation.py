@@ -94,6 +94,12 @@ def build_profit_expectation_gate(summary: dict) -> dict:
     shadow_order_count = _int(shadow.get("intendedOrderCount"))
     shadow_payload_ready = _shadow_payload_ready(shadow)
     contract_remaining = _string_list(contract.get("remainingForLive"))
+    recovery_audit_ready = (
+        contract.get("recoveryAuditEvidenceClass") == "no_money_restart_simulation"
+        and contract.get("recoveryAuditNoMoneyMode") is True
+        and contract.get("recoveryAuditOrderApiCalled") is False
+        and bool(lifecycle.get("restartRecovery", {}).get("passed"))
+    )
     manual_approval = bool(summary.get("manualSmallMoneyApproval"))
     post_live_probe = summary.get("postLiveProbe", {}) if isinstance(summary.get("postLiveProbe"), dict) else {}
     forward_validation_ready = bool(forward_gate.get("forwardValidationReady"))
@@ -299,12 +305,15 @@ def build_profit_expectation_gate(summary: dict) -> dict:
             "Official order contract guard",
             all(bool(contract.get(key)) for key in ORDER_CONTRACT_KEYS)
             and not bool(contract.get("liveOrderApiCalled"))
+            and recovery_audit_ready
             and set(contract_remaining).issubset({MANUAL_LIVE_APPROVAL_BLOCKER}),
             "blocker",
             "Order mapping, protective exits, broker reconciliation, and restart-safe idempotency must be audited while live orders stay blocked.",
             {
                 "checks": {key: contract.get(key) for key in ORDER_CONTRACT_KEYS},
                 "liveOrderApiCalled": contract.get("liveOrderApiCalled"),
+                "recoveryAuditReady": recovery_audit_ready,
+                "recoveryAuditEvidenceClass": contract.get("recoveryAuditEvidenceClass"),
                 "remainingForLive": contract_remaining,
             },
             "contract, protection, reconciliation, and idempotency audits true; live API false; only manual approval may remain",

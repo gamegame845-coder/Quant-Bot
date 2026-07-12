@@ -229,6 +229,9 @@ def _summary():
             "protectiveExitRecoveryConfirmed": True,
             "accountPositionReconciliationConfirmed": True,
             "idempotentOrderRecoveryConfirmed": True,
+            "recoveryAuditNoMoneyMode": True,
+            "recoveryAuditOrderApiCalled": False,
+            "recoveryAuditEvidenceClass": "no_money_restart_simulation",
             "liveOrderApiCalled": False,
             "liveOrderStillBlocked": True,
             "remainingForLive": ["manual_small-money_approval"],
@@ -248,6 +251,7 @@ def _summary():
                 {"key": "replace_flow", "passed": True},
                 {"key": "cancel_remaining_flow", "passed": True},
             ],
+            "restartRecovery": {"passed": True},
         },
         "testSuite": {
             "pythonUnittest": "112 tests passed",

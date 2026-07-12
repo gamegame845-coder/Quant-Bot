@@ -159,12 +159,16 @@ def main() -> None:
     )
     shadow_execution.add_argument("--state-path", default="reports/shadow_execution_state.json")
     shadow_execution.add_argument("--out", default="reports/shadow_execution_latest.json")
+    shadow_execution.add_argument("--summary", default="reports/no_money_validation_summary_latest.json")
+    shadow_execution.add_argument("--no-update-summary", action="store_true")
 
     lifecycle_validation = subparsers.add_parser(
         "order-lifecycle-validate",
         help="Validate no-money partial-fill, replace, cancel, and reconciliation flow",
     )
     lifecycle_validation.add_argument("--out", default="reports/order_lifecycle_validation_latest.json")
+    lifecycle_validation.add_argument("--summary", default="reports/no_money_validation_summary_latest.json")
+    lifecycle_validation.add_argument("--no-update-summary", action="store_true")
 
     web = subparsers.add_parser("web", help="Run the local web dashboard")
     web.add_argument("--host", default="127.0.0.1")
@@ -590,7 +594,7 @@ def _run_auto_optimize(args) -> None:
 
 def _run_shadow_execution(args) -> None:
     from quantbot.auto_trader import AutoTradeConfig
-    from quantbot.shadow_execution import build_shadow_execution_report
+    from quantbot.shadow_execution import build_shadow_execution_report, update_shadow_execution_summary
 
     config = AutoTradeConfig(
         source=args.source,
@@ -608,6 +612,8 @@ def _run_shadow_execution(args) -> None:
         market_data_client=_toss_market_data_client(args.toss_market_data),
         market_data_fallback=not args.disable_toss_market_data_fallback,
     )
+    if not args.no_update_summary:
+        update_shadow_execution_summary(args.summary, report, report_path=args.out)
     print(f"Shadow orders: {report['intendedOrderCount']}")
     print(f"Policy approved: {report['approvedCount']} / blocked: {report['blockedCount']}")
     print(
@@ -642,9 +648,11 @@ def _toss_market_data_client(enabled: bool):
 
 
 def _run_order_lifecycle_validate(args) -> None:
-    from quantbot.execution import build_lifecycle_validation_report
+    from quantbot.execution import build_lifecycle_validation_report, update_lifecycle_validation_summary
 
     report = build_lifecycle_validation_report(args.out)
+    if not args.no_update_summary:
+        update_lifecycle_validation_summary(args.summary, report, report_path=args.out)
     print(f"Order lifecycle passed: {report['passed']}")
     failed = [check["key"] for check in report["checks"] if not check["passed"]]
     if failed:

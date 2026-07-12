@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import math
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
@@ -8,7 +9,16 @@ from pathlib import Path
 from typing import Any
 
 from quantbot.models import OrderSide
-from quantbot.storage import atomic_write_json
+from quantbot.storage import (
+    StateStorageError,
+    atomic_write_json,
+    exclusive_state_lock,
+    json_payload_checksum,
+    read_json_object,
+)
+
+
+LIFECYCLE_STATE_SCHEMA_VERSION = 1
 
 
 class LifecycleOrderStatus(StrEnum):
@@ -44,6 +54,7 @@ class LifecycleOrder:
     parent_order_id: str | None = None
     root_order_id: str | None = None
     replacement_order_id: str | None = None
+    protective_for_order_id: str | None = None
     events: list[dict[str, Any]] = field(default_factory=list)
 
     @property
@@ -67,6 +78,7 @@ class OrderLifecycleSimulator:
         limit_price: float,
         *,
         client_order_id: str | None = None,
+        protective_for_order_id: str | None = None,
     ) -> LifecycleOrder:
         if not math.isfinite(quantity) or quantity <= 0:
             raise ValueError("quantity must be positive")
@@ -79,10 +91,19 @@ class OrderLifecycleSimulator:
                 or existing.side != side
                 or abs(existing.quantity - quantity) > 1e-12
                 or abs(existing.limit_price - limit_price) > 1e-12
+                or existing.protective_for_order_id != protective_for_order_id
             ):
                 raise ValueError("client_order_id was already used for a different order")
             self.duplicate_submit_count += 1
             return existing
+        if protective_for_order_id is not None:
+            protected = self.orders.get(protective_for_order_id)
+            if protected is None:
+                raise ValueError("protective order references an unknown order")
+            if protected.side == side:
+                raise ValueError("protective order must use the opposite side")
+            if protected.filled_quantity <= 0 or quantity - protected.filled_quantity > 1e-12:
+                raise ValueError("protective quantity cannot exceed the filled entry quantity")
         order_id = self._new_id()
         order = LifecycleOrder(
             order_id=order_id,
@@ -92,6 +113,7 @@ class OrderLifecycleSimulator:
             limit_price=limit_price,
             client_order_id=client_order_id,
             root_order_id=order_id,
+            protective_for_order_id=protective_for_order_id,
         )
         order.events.append({"type": "submitted", "timestamp": datetime.now(tz=UTC).isoformat()})
         self.orders[order.order_id] = order
@@ -200,6 +222,89 @@ class OrderLifecycleSimulator:
         self._next_id += 1
         return value
 
+    def to_state(self) -> dict[str, Any]:
+        orders = []
+        for order in self.orders.values():
+            row = asdict(order)
+            row["side"] = order.side.value
+            row["status"] = order.status.value
+            orders.append(row)
+        state = {
+            "schemaVersion": LIFECYCLE_STATE_SCHEMA_VERSION,
+            "nextId": self._next_id,
+            "orders": orders,
+            "duplicateSubmitCount": self.duplicate_submit_count,
+            "duplicateFillCount": self.duplicate_fill_count,
+        }
+        state["stateChecksum"] = json_payload_checksum(state)
+        return state
+
+    @classmethod
+    def from_state(cls, state: dict[str, Any]) -> OrderLifecycleSimulator:
+        if not isinstance(state, dict):
+            raise StateStorageError("lifecycle state must be a JSON object")
+        if state.get("schemaVersion") != LIFECYCLE_STATE_SCHEMA_VERSION:
+            raise StateStorageError("unsupported lifecycle state schema")
+        checksum = state.get("stateChecksum")
+        if not isinstance(checksum, str) or checksum != json_payload_checksum(state):
+            raise StateStorageError("lifecycle state checksum mismatch")
+        rows = state.get("orders")
+        if not isinstance(rows, list):
+            raise StateStorageError("lifecycle state orders must be a list")
+
+        simulator = cls()
+        try:
+            simulator._next_id = int(state.get("nextId"))
+            simulator.duplicate_submit_count = int(state.get("duplicateSubmitCount", 0))
+            simulator.duplicate_fill_count = int(state.get("duplicateFillCount", 0))
+            if simulator._next_id <= 0:
+                raise StateStorageError("lifecycle next id must be positive")
+            if simulator.duplicate_submit_count < 0 or simulator.duplicate_fill_count < 0:
+                raise StateStorageError("lifecycle duplicate counters must not be negative")
+            for row in rows:
+                if not isinstance(row, dict):
+                    raise StateStorageError("lifecycle order must be an object")
+                order = LifecycleOrder(
+                    order_id=str(row["order_id"]),
+                    symbol=str(row["symbol"]),
+                    side=OrderSide(str(row["side"])),
+                    quantity=float(row["quantity"]),
+                    limit_price=float(row["limit_price"]),
+                    status=LifecycleOrderStatus(str(row["status"])),
+                    filled_quantity=float(row.get("filled_quantity", 0.0)),
+                    average_filled_price=(
+                        None
+                        if row.get("average_filled_price") is None
+                        else float(row["average_filled_price"])
+                    ),
+                    commission=float(row.get("commission", 0.0)),
+                    client_order_id=row.get("client_order_id"),
+                    parent_order_id=row.get("parent_order_id"),
+                    root_order_id=row.get("root_order_id"),
+                    replacement_order_id=row.get("replacement_order_id"),
+                    protective_for_order_id=row.get("protective_for_order_id"),
+                    events=list(row.get("events", [])),
+                )
+                _validate_restored_order(order)
+                if order.order_id in simulator.orders:
+                    raise StateStorageError("duplicate lifecycle order id")
+                simulator.orders[order.order_id] = order
+                if order.client_order_id:
+                    if order.client_order_id in simulator._client_orders:
+                        raise StateStorageError("duplicate lifecycle client order id")
+                    simulator._client_orders[order.client_order_id] = order.order_id
+        except (KeyError, TypeError, ValueError) as exc:
+            raise StateStorageError(f"invalid lifecycle state: {exc}") from exc
+        numeric_ids = [
+            int(order_id.removeprefix("sim_"))
+            for order_id in simulator.orders
+            if order_id.startswith("sim_") and order_id.removeprefix("sim_").isdigit()
+        ]
+        if numeric_ids and simulator._next_id <= max(numeric_ids):
+            raise StateStorageError("lifecycle next id would reuse an existing order id")
+        _validate_restored_graph(simulator)
+        return simulator
+
 
 def build_lifecycle_validation_report(output_path: str | Path | None = None) -> dict[str, Any]:
     simulator = OrderLifecycleSimulator()
@@ -245,8 +350,11 @@ def build_lifecycle_validation_report(output_path: str | Path | None = None) -> 
             "threshold": "local and broker quantities match",
         }
     )
+    recovery = _build_restart_recovery_audit()
+    checks.extend(recovery["checks"])
     report = {
         "kind": "order_lifecycle_validation",
+        "evidenceClass": "no_money_restart_simulation",
         "generatedAt": datetime.now(tz=UTC).isoformat(),
         "noMoneyMode": True,
         "orderApiCalled": False,
@@ -254,6 +362,7 @@ def build_lifecycle_validation_report(output_path: str | Path | None = None) -> 
         "checks": checks,
         "orders": orders,
         "reconciliation": reconciliation,
+        "restartRecovery": recovery,
         "verdict": "Order lifecycle simulation passed." if all(check["passed"] for check in checks) else "Order lifecycle simulation failed.",
     }
     if output_path is not None:
@@ -261,6 +370,185 @@ def build_lifecycle_validation_report(output_path: str | Path | None = None) -> 
         path.parent.mkdir(parents=True, exist_ok=True)
         atomic_write_json(path, report, keep_backup=False)
     return report
+
+
+def update_lifecycle_validation_summary(
+    summary_path: str | Path,
+    report: dict[str, Any],
+    *,
+    report_path: str | Path | None = None,
+) -> dict[str, Any]:
+    path = Path(summary_path)
+    with exclusive_state_lock(path):
+        summary = read_json_object(path)
+        summary["orderLifecycleValidation"] = report
+        contract = summary.get("tossOrderContractAudit")
+        if not isinstance(contract, dict):
+            contract = {}
+        recovery = report.get("restartRecovery", {})
+        contract["protectiveExitRecoveryConfirmed"] = bool(
+            recovery.get("protectiveExitRecoveryConfirmed")
+        )
+        contract["accountPositionReconciliationConfirmed"] = bool(
+            recovery.get("accountPositionReconciliationConfirmed")
+        )
+        contract["idempotentOrderRecoveryConfirmed"] = bool(
+            recovery.get("idempotentOrderRecoveryConfirmed")
+        )
+        contract["recoveryAuditNoMoneyMode"] = bool(report.get("noMoneyMode"))
+        contract["recoveryAuditOrderApiCalled"] = bool(report.get("orderApiCalled"))
+        contract["recoveryAuditEvidenceClass"] = report.get("evidenceClass")
+        contract["recoveryAuditReport"] = str(report_path) if report_path is not None else None
+        contract["recoveryAuditGeneratedAt"] = report.get("generatedAt")
+        summary["tossOrderContractAudit"] = contract
+        atomic_write_json(path, summary)
+    return summary
+
+
+def _build_restart_recovery_audit() -> dict[str, Any]:
+    simulator = OrderLifecycleSimulator()
+    entry = simulator.submit_limit(
+        "AAPL",
+        OrderSide.BUY,
+        10,
+        100.0,
+        client_order_id="recovery-entry-001",
+    )
+    simulator.apply_fill(
+        entry.order_id,
+        FillEvent(quantity=10, price=100.0, fill_id="recovery-entry-fill-001"),
+    )
+    protective = simulator.submit_limit(
+        "AAPL",
+        OrderSide.SELL,
+        10,
+        95.0,
+        client_order_id="recovery-exit-001",
+        protective_for_order_id=entry.order_id,
+    )
+
+    restored = OrderLifecycleSimulator.from_state(simulator.to_state())
+    duplicate = restored.submit_limit(
+        "AAPL",
+        OrderSide.SELL,
+        10,
+        95.0,
+        client_order_id="recovery-exit-001",
+        protective_for_order_id=entry.order_id,
+    )
+    fill = FillEvent(quantity=4, price=95.0, fill_id="recovery-exit-fill-001")
+    restored.apply_fill(protective.order_id, fill)
+    restored.apply_fill(protective.order_id, fill)
+    restarted_again = OrderLifecycleSimulator.from_state(restored.to_state())
+    recovered_exit = restarted_again.orders[protective.order_id]
+    local_positions = {"AAPL": entry.filled_quantity - recovered_exit.filled_quantity}
+    matching = reconcile_positions(local_positions, {"AAPL": 6.0})
+    mismatch = reconcile_positions(local_positions, {"AAPL": 5.0})
+
+    corrupt_state = json.loads(json.dumps(restored.to_state()))
+    corrupt_state["orders"][0]["quantity"] = 999
+    corruption_blocked = False
+    try:
+        OrderLifecycleSimulator.from_state(corrupt_state)
+    except StateStorageError:
+        corruption_blocked = True
+
+    protective_ready = (
+        duplicate.order_id == protective.order_id
+        and recovered_exit.protective_for_order_id == entry.order_id
+        and recovered_exit.remaining_quantity == 6
+    )
+    idempotent_ready = (
+        restored.duplicate_submit_count == 1
+        and restored.duplicate_fill_count == 1
+        and recovered_exit.filled_quantity == 4
+        and corruption_blocked
+    )
+    reconciliation_ready = matching["matched"] and not mismatch["matched"]
+    checks = [
+        {
+            "key": "protective_exit_restart_recovery",
+            "passed": protective_ready,
+            "value": {
+                "entryOrderId": entry.order_id,
+                "protectiveOrderId": recovered_exit.order_id,
+                "remainingProtectiveQuantity": recovered_exit.remaining_quantity,
+            },
+            "threshold": "protective exit survives restart and covers remaining position",
+        },
+        {
+            "key": "idempotent_restart_recovery",
+            "passed": idempotent_ready,
+            "value": {
+                "duplicateSubmissionsIgnored": restored.duplicate_submit_count,
+                "duplicateFillsIgnored": restored.duplicate_fill_count,
+                "corruptStateBlocked": corruption_blocked,
+            },
+            "threshold": "duplicates ignored and corrupt persisted state rejected",
+        },
+        {
+            "key": "account_position_reconciliation_guard",
+            "passed": reconciliation_ready,
+            "value": {
+                "matchingSnapshot": matching,
+                "mismatchSnapshot": mismatch,
+                "mismatchBlocksOrders": not mismatch["matched"],
+            },
+            "threshold": "matching broker truth passes and any mismatch blocks the cycle",
+        },
+    ]
+    return {
+        "passed": all(check["passed"] for check in checks),
+        "protectiveExitRecoveryConfirmed": protective_ready,
+        "accountPositionReconciliationConfirmed": reconciliation_ready,
+        "idempotentOrderRecoveryConfirmed": idempotent_ready,
+        "checks": checks,
+    }
+
+
+def _validate_restored_order(order: LifecycleOrder) -> None:
+    numeric_values = (
+        order.quantity,
+        order.limit_price,
+        order.filled_quantity,
+        order.commission,
+    )
+    if not all(math.isfinite(value) for value in numeric_values):
+        raise StateStorageError("lifecycle order contains non-finite values")
+    if order.quantity <= 0 or order.limit_price <= 0:
+        raise StateStorageError("lifecycle order quantity and price must be positive")
+    if order.filled_quantity < 0 or order.filled_quantity - order.quantity > 1e-12:
+        raise StateStorageError("lifecycle filled quantity is outside the order bounds")
+    if order.commission < 0:
+        raise StateStorageError("lifecycle commission must not be negative")
+    if order.average_filled_price is not None and (
+        not math.isfinite(order.average_filled_price) or order.average_filled_price <= 0
+    ):
+        raise StateStorageError("lifecycle average fill price must be positive")
+    if not isinstance(order.events, list) or not all(isinstance(event, dict) for event in order.events):
+        raise StateStorageError("lifecycle order events must be objects")
+
+
+def _validate_restored_graph(simulator: OrderLifecycleSimulator) -> None:
+    for order in simulator.orders.values():
+        if order.parent_order_id:
+            parent = simulator.orders.get(order.parent_order_id)
+            if parent is None or parent.replacement_order_id != order.order_id:
+                raise StateStorageError("replacement order linkage is inconsistent")
+            if parent.symbol != order.symbol or parent.side != order.side:
+                raise StateStorageError("replacement order changed symbol or side")
+        if order.replacement_order_id:
+            replacement = simulator.orders.get(order.replacement_order_id)
+            if replacement is None or replacement.parent_order_id != order.order_id:
+                raise StateStorageError("source order replacement linkage is inconsistent")
+        if order.protective_for_order_id:
+            protected = simulator.orders.get(order.protective_for_order_id)
+            if protected is None:
+                raise StateStorageError("protective order references a missing entry")
+            if protected.symbol != order.symbol or protected.side == order.side:
+                raise StateStorageError("protective order symbol or side is inconsistent")
+            if order.quantity - protected.filled_quantity > 1e-12:
+                raise StateStorageError("protective quantity exceeds the filled entry quantity")
 
 
 def _checks(simulator: OrderLifecycleSimulator) -> list[dict[str, Any]]:
